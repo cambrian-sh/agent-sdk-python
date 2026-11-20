@@ -33,6 +33,7 @@ parses them with a regex before the Python process boots, so write them by hand
 
 from __future__ import annotations
 
+from decimal import Decimal as _Decimal
 import json
 import logging
 import threading
@@ -1235,6 +1236,11 @@ class SubstrateClient:
                         kv.date.CopyFrom(t)
                 elif kv.type == "entity":
                     kv.entity_ref = str(val or "")
+                elif kv.type == "decimal":
+                    # An exact number as plain decimal text (ADR-0161 D2): a
+                    # decimal.Decimal is written without an exponent; a str is
+                    # sent as given; the kernel refuses anything else exactly.
+                    kv.decimal = format(val, "f") if isinstance(val, _Decimal) else str(val or "")
                 else:
                     kv.text = "" if val is None else str(val)
         elif link is not None:

@@ -155,3 +155,18 @@ def test_request_knowledge_commit_refusal_unimplemented_and_missing_candidate():
     assert err["code"] == "PERMISSION_DENIED"
     empty = _Stub()
     assert SubstrateClient(stub=empty).request_knowledge_commit("l", "")["accepted"] is False and empty.calls == []
+
+
+def test_item_proposal_maps_a_decimal_exactly():
+    from decimal import Decimal
+    stub = _Stub(cambrian_pb2.ProposeKnowledgeResponse(accepted=True))
+    SubstrateClient(stub=stub, agent_id="w").propose_knowledge(
+        "lease-1", item={"kind": "invoice", "entity_id": "invoice/i1", "values": [
+            {"predicate": "amount", "type": "decimal", "value": Decimal("15.50")},
+            {"predicate": "tax", "type": "decimal", "value": "0.10"},
+            {"predicate": "tiny", "type": "decimal", "value": Decimal("1E-5")}]})
+    req, _ = stub.calls[0]
+    by = {v.predicate: v for v in req.item.values}
+    assert by["amount"].type == "decimal" and by["amount"].decimal == "15.50"
+    assert by["tax"].decimal == "0.10"
+    assert by["tiny"].decimal == "0.00001"  # never an exponent
