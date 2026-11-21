@@ -70,6 +70,25 @@ def test_item_proposal_maps_typed_values_and_carries_no_actor():
                    "approval_id": "ap1", "approval_state": "pending"}
 
 
+def test_item_proposal_carries_span_citations():
+    stub = _Stub(cambrian_pb2.ProposeKnowledgeResponse(accepted=True, candidate_id="ki_2", created=True))
+    res = SubstrateClient(stub=stub, agent_id="w").propose_knowledge(
+        "lease-1", item={"kind": "failure_mode", "entity_id": "failure_mode/f1",
+                         "values": [{"predicate": "severity", "type": "number", "value": 8}],
+                         "evidence_id": "ev_00000000-0000-0000-0000-000000000001",
+                         "citations": [
+                             {"evidence_id": "ev_00000000-0000-0000-0000-000000000001", "span": "PFMEA!B7:B9"},
+                             {"evidence_id": "ev_00000000-0000-0000-0000-000000000002"}]})
+    req, _ = stub.calls[0]
+    cites = [(c.evidence_id, c.span) for c in req.item.citations]
+    assert cites == [("ev_00000000-0000-0000-0000-000000000001", "PFMEA!B7:B9"),
+                     ("ev_00000000-0000-0000-0000-000000000002", "")]
+    # The citations travel on the wire: they survive a serialize round trip.
+    back = cambrian_pb2.ProposeKnowledgeRequest.FromString(req.SerializeToString())
+    assert [c.span for c in back.item.citations] == ["PFMEA!B7:B9", ""]
+    assert res["accepted"] is True and res["candidate_id"] == "ki_2"
+
+
 def test_link_proposal_refusal_and_unimplemented():
     stub = _Stub(cambrian_pb2.ProposeKnowledgeResponse(accepted=False, detail="no evidence"))
     res = SubstrateClient(stub=stub).propose_knowledge(

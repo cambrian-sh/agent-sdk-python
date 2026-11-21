@@ -1182,7 +1182,9 @@ class SubstrateClient:
         """Propose a knowledge item or a candidate link (Orchestrator/ProposeKnowledge).
 
         ``item`` is ``{"kind", "entity_id", "values": [{"predicate", "type", "value"}],
-        "valid_from"?, "valid_to"?, "negation"?, "evidence_id"?, "classification"?}`` —
+        "valid_from"?, "valid_to"?, "negation"?, "evidence_id"?, "classification"?,
+        "citations"?: [{"evidence_id", "span"?}]}`` — a citation names a span inside
+        an evidence item, e.g. ``"PFMEA!B7:B9"`` for a sheet range (ADR-0166 D2);
         ``type`` is ``text`` | ``number`` | ``date`` (an aware datetime or an ISO-8601
         string) | ``entity``. It is stored as a CANDIDATE asserted by this agent (the
         kernel takes the identity from the lease); ``request_commit`` also asks the
@@ -1221,6 +1223,8 @@ class SubstrateClient:
             pi.negation = bool(item.get("negation", False))
             pi.evidence_id = str(item.get("evidence_id") or "")
             pi.classification.extend([str(t) for t in (item.get("classification") or [])])
+            for c in item.get("citations") or []:
+                pi.citations.add(evidence_id=str(c.get("evidence_id") or ""), span=str(c.get("span") or ""))
             for field in ("valid_from", "valid_to"):
                 t = ts(item.get(field))
                 if t is not None:
