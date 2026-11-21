@@ -33,10 +33,10 @@ parses them with a regex before the Python process boots, so write them by hand
 
 from __future__ import annotations
 
-from decimal import Decimal as _Decimal
 import json
 import logging
 import threading
+from decimal import Decimal as _Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .base import Agent, CognitiveAgent, DaemonAgent
