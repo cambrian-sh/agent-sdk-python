@@ -233,22 +233,40 @@ def _skill_frontmatter(text: str) -> Dict[str, Any]:
         return out
 
 
-def skill_index(skills_dir: Union[str, Path]) -> Dict[str, SkillRef]:
+#: One skills folder, or several in order (ADR-0075 Amendment A3).
+SkillsDirs = Union[str, Path, Sequence[Union[str, Path]]]
+
+
+def _skill_roots(skills_dir: SkillsDirs) -> List[Path]:
+    if isinstance(skills_dir, (str, Path)):
+        return [Path(skills_dir)]
+    return [Path(d) for d in skills_dir]
+
+
+def skill_index(skills_dir: SkillsDirs) -> Dict[str, SkillRef]:
     """Index ``<skills_dir>/<dir>/SKILL.md`` by the skill's frontmatter ``name`` — the
-    identity the kernel registers it under (internal/skill/discovery)."""
-    root = Path(skills_dir)
+    identity the kernel registers it under (internal/skill/discovery).
+
+    ``skills_dir`` may be several folders, in the order the kernel serves them: its own
+    ``skills/`` first, then the folders plugins contribute (ADR-0075 Amendment A3). A
+    name an earlier folder already holds is skipped, as the kernel skips it."""
     out: Dict[str, SkillRef] = {}
-    if not root.is_dir():
-        return out
-    for md in sorted(root.glob("*/SKILL.md")):
-        try:
-            fm = _skill_frontmatter(md.read_text(encoding="utf-8"))
-        except (OSError, InvalidPrompt) as exc:
-            logger.warning("skill_unreadable", extra={"path": str(md), "error": str(exc)})
+    for root in _skill_roots(skills_dir):
+        if not root.is_dir():
             continue
-        name = fm.get("name") or md.parent.name
-        tools = tuple(t for t in (fm.get("tools") or []) if isinstance(t, str) and t)
-        out[str(name)] = SkillRef(name=str(name), tools=tools, path=md)
+        for md in sorted(root.glob("*/SKILL.md")):
+            try:
+                fm = _skill_frontmatter(md.read_text(encoding="utf-8"))
+            except (OSError, InvalidPrompt) as exc:
+                logger.warning("skill_unreadable", extra={"path": str(md), "error": str(exc)})
+                continue
+            name = str(fm.get("name") or md.parent.name)
+            if name in out:
+                logger.warning("skill_name_already_served",
+                               extra={"skill": name, "path": str(md), "served_from": str(out[name].path)})
+                continue
+            tools = tuple(t for t in (fm.get("tools") or []) if isinstance(t, str) and t)
+            out[name] = SkillRef(name=name, tools=tools, path=md)
     return out
 
 
@@ -509,14 +527,15 @@ def _python_packages_field(data: Mapping[str, Any], where: str) -> Tuple[PythonP
 def parse_profile(
     text: str,
     *,
-    skills_dir: Optional[Union[str, Path]] = None,
+    skills_dir: Optional[SkillsDirs] = None,
     expected_name: Optional[str] = None,
     where: str = "<profile>",
     path: Optional[Path] = None,
 ) -> Profile:
     """Parse and validate one profile's text.
 
-    ``skills_dir`` is the directory the kernel serves skills from (``cambrian-core/skills``).
+    ``skills_dir`` is the directory the kernel serves skills from (``cambrian-core/skills``),
+    or every folder it serves them from, in order (ADR-0075 Amendment A3).
     When given, every listed skill must exist there and every tool a listed skill grants
     must fall inside the profile's allowlist. ``None`` skips those two checks (the runtime
     does this only when no skills directory is reachable, and logs it)."""
@@ -617,7 +636,8 @@ def parse_profile(
         index = skill_index(skills_dir)
         absent = [s for s in skills if s not in index]
         if absent:
-            raise InvalidProfile(f"{where}: skill(s) {absent} not found under {skills_dir}")
+            roots = ", ".join(str(r) for r in _skill_roots(skills_dir))
+            raise InvalidProfile(f"{where}: skill(s) {absent} not found under {roots}")
         for s in skills:
             outside = [t for t in index[s].tools if not allow.allows(t)]
             if outside:
@@ -640,7 +660,7 @@ def load_profile(
     name_or_path: Union[str, Path],
     *,
     profiles_dir: Optional[Union[str, Path]] = None,
-    skills_dir: Optional[Union[str, Path]] = None,
+    skills_dir: Optional[SkillsDirs] = None,
 ) -> Profile:
     """Load ``<profiles_dir>/<name>.yaml``, or a path to a profile file. The file's stem
     must equal the profile's ``name`` (one file, one agent id)."""
@@ -659,7 +679,7 @@ def load_profile(
 
 
 def load_profiles(
-    profiles_dir: Union[str, Path], *, skills_dir: Optional[Union[str, Path]] = None,
+    profiles_dir: Union[str, Path], *, skills_dir: Optional[SkillsDirs] = None,
 ) -> Dict[str, Profile]:
     """Load every ``*.yaml`` profile in a directory. Any invalid file raises."""
     out: Dict[str, Profile] = {}

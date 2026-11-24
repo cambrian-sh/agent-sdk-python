@@ -288,6 +288,34 @@ def test_skill_index_falls_back_for_full_yaml_frontmatter(tmp_path):
     assert idx["fancy"].tools == ("mcp:a/b", "mcp:a/c")
 
 
+def test_skill_index_reads_several_folders_and_the_first_name_wins(tmp_path, skills):
+    # ADR-0075 Amendment A3: the kernel's own skills/ first, then a plugin's folder.
+    plugin = tmp_path / "plugin-skills"
+    for name, tool in (("report", "mcp:other/tool"), ("inspect", "mcp:filesystem/read_text_file")):
+        (plugin / name).mkdir(parents=True)
+        (plugin / name / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: d\ntools:\n  - {tool}\n---\nbody\n", encoding="utf-8")
+    idx = skill_index([skills, plugin])
+    assert set(idx) == {"report", "inspect"}
+    assert idx["report"].path.parent.parent == skills
+    assert idx["report"].tools == ("mcp:filesystem/read_text_file", "mcp:filesystem/write_file")
+    assert skill_index([plugin, skills])["report"].tools == ("mcp:other/tool",)
+
+
+def test_profile_validates_against_a_skill_only_a_plugin_folder_serves(tmp_path, skills):
+    plugin = tmp_path / "plugin-skills"
+    (plugin / "inspect").mkdir(parents=True)
+    (plugin / "inspect" / "SKILL.md").write_text(
+        "---\nname: inspect\ndescription: d\ntools:\n  - mcp:filesystem/read_text_file\n---\nbody\n",
+        encoding="utf-8")
+    text = _VALID.replace("  - report\n", "  - report\n  - inspect\n")
+    path = _profile(tmp_path, text)
+    p = load_profile(path, skills_dir=[skills, plugin])
+    assert p.skills == ("report", "inspect")
+    with pytest.raises(InvalidProfile, match="inspect"):
+        load_profile(path, skills_dir=skills)
+
+
 # ── the allowlist and the scoped substrate ───────────────────────────────────
 
 
