@@ -43,6 +43,10 @@ EXIT_REASON_KEY = "exit_reason"
 EXIT_CAP = "cap"
 EXIT_WALL = "wall"
 EXIT_STUCK = "stuck"
+#: ENG-3212: the model's output kept being cut off at the step's output limit
+#: (``max_tokens``), so the action it was writing never ran. Not a lane cap: it is
+#: set on any run, in or out of the lane, so the caller sees why nothing happened.
+EXIT_OUTPUT_LIMIT = "output_limit"
 
 
 def _int(v: Any, default: int = 0) -> int:

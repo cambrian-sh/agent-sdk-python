@@ -60,6 +60,7 @@ from .step_dependencies import covered_steps, parse_step_dependencies, render_st
 from .stopping import (
     ASK_PERSON_TOOL,
     EXIT_CAP,
+    EXIT_OUTPUT_LIMIT,
     EXIT_STUCK,
     EXIT_WALL,
     LaneClock,
@@ -1849,12 +1850,21 @@ def run_think(
             # silently finalizing a broken blob.
             truncation_retries += 1
             if truncation_retries > _MAX_TRUNCATION_RETRIES:
-                logger.warning("react_truncation_exhausted", extra={"round": round_no})
-                return AgentResult.from_text(
-                    "Could not complete the task: the response kept exceeding the output "
-                    "limit. Break the output into smaller pieces (e.g. write a large file "
-                    "in sections with append) and retry.",
+                logger.warning("react_truncation_exhausted", extra={"round": round_no, "max_tokens": max_tokens})
+                # ENG-3212: an explicit outcome, not only prose. The result says the
+                # output limit ended the run (partial, exit_reason "output_limit"), which
+                # the kernel passes on as _partial_plan / _exit_reason, so the caller and
+                # the run record see a cut-off instead of a quiet failure.
+                return AgentResult(
+                    data=(
+                        f"Could not complete the task: the response kept exceeding the output "
+                        f"limit of {max_tokens} tokens per step, so the action it was writing "
+                        f"never ran. Break the output into smaller pieces (e.g. write a large "
+                        f"file in sections with append), or raise the agent's max_tokens, and "
+                        f"retry."
+                    ).encode("utf-8"),
                     type="error",
+                    metadata=partial_metadata(EXIT_OUTPUT_LIMIT),
                 )
             logger.info("react_truncated_action", extra={"round": round_no, "retry": truncation_retries})
             # ADR-0139 Phase 0: name the sectioned-write tool only when it is in this

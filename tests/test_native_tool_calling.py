@@ -131,6 +131,31 @@ def test_malformed_arguments_retries_are_bounded():
     assert sub.native_calls == react._MAX_TRUNCATION_RETRIES + 1
 
 
+def test_a_cut_off_that_never_stops_is_an_explicit_output_limit_outcome():
+    """ENG-3212: when every retry is cut off at the output limit, the run ends with an
+    explicit outcome the kernel passes on (partial, exit_reason "output_limit"), naming
+    the step's limit, not only an error sentence."""
+    cut = ("", [{"id": "c1", "name": "echo", "arguments": '{"text": "abc'}], "max_tokens")
+    sub = _NativeLLM(turns=[cut] * 10)
+    bot = ToolBot(agent_id="b")
+    bot.substrate = sub
+    res = run_think(bot, AgentTask(text="do it"), seed_system_tools=False, max_tokens=4096)
+    assert res.type == "error"
+    assert res.metadata.get("partial") == "true" and res.metadata.get("exit_reason") == "output_limit"
+    assert "4096 tokens per step" in res.data.decode()
+    assert sub.native_calls == react._MAX_TRUNCATION_RETRIES + 1
+
+
+def test_one_cut_off_then_a_whole_answer_is_not_an_output_limit_outcome():
+    cut = ("", [{"id": "c1", "name": "echo", "arguments": '{"text": "abc'}], "max_tokens")
+    done = ("", [{"id": "fa", "name": "final_answer", "arguments": '{"answer": "done"}'}], "tool_use")
+    sub = _NativeLLM(turns=[cut, done])
+    bot = ToolBot(agent_id="b")
+    bot.substrate = sub
+    res = run_think(bot, AgentTask(text="do it"), seed_system_tools=False)
+    assert res.data.decode() == "done" and "exit_reason" not in (res.metadata or {})
+
+
 # ── tool definitions ─────────────────────────────────────────────────────────
 
 def test_build_tool_definitions_includes_system_tools():
