@@ -5,7 +5,35 @@ described by their git history.
 
 ## Unreleased
 
+## 0.1.9 (2026-11-30)
+
+Gets the fixes merged since 0.1.8 to live agents. A run whose every retry is cut off at the
+model's output limit now ends as a partial result that says so, instead of a quiet error
+(ENG-3212). A model that sends broken JSON as tool arguments is told so, rather than told
+to shorten its output. Knowledge proposals can carry decimal values and span citations, and
+an existing knowledge candidate can be put forward for commit. Agent profiles can read
+skills from several folders. The payload fence now names where untrusted data came from, and
+`MemoryClient.recall_actions` is a deprecated no-op. The vendored `cambrian_pb2` stubs are
+regenerated for the new knowledge fields and RPC.
+
 ### Added
+
+- **A run cut off at its output limit ends as a partial result** (ENG-3212). When every
+  truncation retry is still cut off at `max_tokens`, `run_think` returns a partial result
+  with `exit_reason: output_limit` (`stopping.EXIT_OUTPUT_LIMIT`) and names the limit, so
+  the kernel and the caller see a cut-off answer, not a silent failure.
+
+- **Skills from several folders** (ENG-2832, ADR-0075 Amendment A3). `skill_index` and
+  `load_profile` accept several skill folders, in the order the kernel serves them; when
+  two folders hold a skill of the same name, the first one wins.
+
+- **Decimal knowledge values** (ENG-2323, ADR-0161 D2). `propose_knowledge` can send a
+  decimal value (`KnowledgeValue.decimal`), always as plain decimal text, never with an
+  exponent.
+
+- **Span citations on knowledge proposals** (ENG-2588). `propose_knowledge` maps an
+  item's `citations` onto the request (`ProposedKnowledgeItem.citations`,
+  `KnowledgeCitation`), so a proposal can point at the exact spans it was read from.
 
 - **`SubstrateClient.request_knowledge_commit(lease, candidate_id, reason=)`** (ENG-1768,
   kernel contract 0115): asks for an EXISTING knowledge candidate to be committed
@@ -35,6 +63,11 @@ described by their git history.
   by the shared fixture; a prompt that matched the old fence header exactly must allow
   the new attribute.
 
+### Removed
+
+- **`server.start_daemon`** (ENG-1607). It was an unused copy of the daemon loop;
+  `daemon.start_daemon` is the one loop, used by `DaemonAgent.serve` and `IngressAgent`.
+
 ### Fixed
 
 - **Malformed native tool-call arguments are no longer reported as a truncation**
@@ -49,6 +82,15 @@ described by their git history.
   `taskName` only from Python 3.12, so on 3.10/3.11 an `extra={"taskName": ...}` field was
   not treated as reserved; the reserved set now lists it explicitly and behaves the same
   on every supported Python.
+
+- **CI passes on Linux and Python 3.10** (ENG-2230, ENG-2622, ENG-2278). `host.py` checks
+  the platform before its Windows-only registry calls, and the lint findings (import order,
+  an unused import, an assigned lambda in a test) are fixed. No behaviour change.
+
+### Documentation
+
+- **`ArtifactManager.get` takes a run-ledger reference** (ENG-1979, ADR-0157 S4). The
+  docstring now says so; the parameter keeps its old name for keyword callers.
 
 ## 0.1.8 (2026-11-18)
 
