@@ -5,6 +5,11 @@ described by their git history.
 
 ## Unreleased
 
+## 0.1.10 (2026-12-01)
+
+Lets live agents state the claims in their final answer. `final_answer` takes an optional
+typed `claims` list that the kernel checks; core and premium already read it (ENG-3274).
+
 ### Added
 
 - **The final answer can state its claims** (ENG-3274). `final_answer` takes an optional
