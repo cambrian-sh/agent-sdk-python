@@ -352,3 +352,29 @@ def test_final_answer_tool_offers_answer_ref_only_without_an_envelope():
 ])
 def test_ledger_refs_of(out, refs):
     assert react._ledger_refs_of(out) == refs
+
+
+# ENG-3274 (layer 3): the final answer's claims travel to the kernel raw, as JSON on
+# the result's context; an answer without claims adds nothing.
+def test_final_answer_claims_travel_on_the_result_context():
+    claims = [{"text": "Yield fell in week 12", "type": "descriptive", "backed_by": {"records": ["led_own"]}},
+              {"text": "a lead: tool wear on line 3", "type": "lead", "backed_by": {"study": "study:s1"}}]
+    sub = NativeSub([[("read_pdf", {"path": "r.pdf"})],
+                     [("final_answer", {"answer": "Yield fell in week 12.", "claims": claims})]],
+                    tools=_reader_tools())
+    bot = Bot(agent_id="b")
+    bot.substrate = sub
+    res = run_think(bot, AgentTask(text="why did yield drop?"), seed_recall=False)
+    assert json.loads(res.context[react.ANSWER_CLAIMS_KEY]) == claims
+    sub = NativeSub([[("final_answer", {"answer": "done", "claims": []})]], tools=_reader_tools())
+    bot.substrate = sub
+    res = run_think(bot, AgentTask(text="x"), seed_recall=False)
+    assert react.ANSWER_CLAIMS_KEY not in res.context
+
+
+def test_final_answer_tool_offers_claims_with_their_types():
+    defs, _ = react.build_tool_definitions(Bot(agent_id="b"), [], include_final=True)
+    fa = next(d for d in defs if d["name"] == "final_answer")
+    item = fa["parameters"]["properties"]["claims"]["items"]
+    assert item["properties"]["type"]["enum"] == ["descriptive", "explanatory", "causal", "estimate", "forecast", "lead"]
+    assert item["required"] == ["text", "type", "backed_by"]

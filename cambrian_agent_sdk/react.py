@@ -688,6 +688,28 @@ _RESOLVE_TOOL_DEF = _control_def(
                     "find": {"type": "string",
                              "description": "search the body for this text; returns matches with their page numbers"}},
     ["cid"])
+# ENG-3274 (decisions/an-answerable-question-never-ends-without-a-study.md, layer 3):
+# the claims the answer makes, each typed and with what backs it. The kernel carries
+# them raw (cambrian-core domain.HandoffKeyAnswerClaims) and the platform checks them:
+# an explanatory, causal, estimate or forecast claim needs a reported study; a lead
+# needs a discovery or exploratory result and must be labelled a lead in the answer;
+# a descriptive claim names the records (ledger ids) it was read from.
+_ANSWER_CLAIMS_SCHEMA: Dict[str, Any] = {
+    "type": "array",
+    "description": ("every claim your answer makes about the data: its text as it appears in the answer, its type, "
+                    "and what backs it. descriptive = what records show (backed_by.records: the ledger ids led_... "
+                    "you read it from); explanatory, causal, estimate, forecast = why something happened, an "
+                    "effect, a number estimated or a prediction, including hedged ones (\"may be due to\"), "
+                    "backed_by.study: a study that reported; lead = a candidate to investigate, labelled a lead in "
+                    "the answer, backed_by.study or backed_by.records of a discovery or exploratory result."),
+    "items": {"type": "object", "properties": {
+        "text": {"type": "string"},
+        "type": {"type": "string", "enum": ["descriptive", "explanatory", "causal", "estimate", "forecast", "lead"]},
+        "backed_by": {"type": "object", "properties": {
+            "study": {"type": "string", "description": "a study id"},
+            "records": {"type": "array", "items": {"type": "string"}, "description": "ledger ids (led_...)"}}}},
+        "required": ["text", "type", "backed_by"]},
+}
 _FINAL_ANSWER_TOOL_DEF = _control_def(
     "final_answer", {"answer": {"type": "string",
                                 "description": "the deliverable, in the required output format"},
@@ -696,7 +718,8 @@ _FINAL_ANSWER_TOOL_DEF = _control_def(
                                     "description": ("optional: the ledger id (led_...) of one of YOUR tool "
                                                     "results this step, when that result unchanged IS the "
                                                     "deliverable; it is handed on whole and answer then only "
-                                                    "says what it is. Never copy a long tool output into answer.")}},
+                                                    "says what it is. Never copy a long tool output into answer.")},
+                     "claims": _ANSWER_CLAIMS_SCHEMA},
     ["answer"])
 # The JSON type of an envelope value follows its declared `type` (cambrian-core
 # domain.CheckValueType). An untyped value let small models send a list as a string
@@ -2752,8 +2775,8 @@ def run_think(
             logger.info("react_answer_ref", extra={"round": round_no, "ref": answer_ref})
             res = AgentResult.from_text(answer, type=result_type or action.get("type", "text"))
             res.context[ANSWER_REF_KEY] = answer_ref
-            return res
-        return AgentResult.from_text(answer, type=result_type or action.get("type", "text"))
+            return with_answer_claims(res, action)
+        return with_answer_claims(AgentResult.from_text(answer, type=result_type or action.get("type", "text")), action)
 
 
 # ADR-0048 D8: the per-turn output contract — the LAST (recency-anchored) section.
@@ -3101,6 +3124,19 @@ def _render_ledger_window(cid: str, got: Any) -> Tuple[Optional[str], Dict[str, 
 #: Handoff metadata key carrying a final answer's ledger reference (kernel
 #: domain.HandoffKeyAnswerRef; owner decision B3, 2026-11-12).
 ANSWER_REF_KEY = "_answer_ref"
+# ENG-3274: the result context key the final answer's claims travel under, as JSON
+# (cambrian-core domain.HandoffKeyAnswerClaims). The kernel never interprets them.
+ANSWER_CLAIMS_KEY = "_answer_claims"
+
+
+def with_answer_claims(res: "AgentResult", action: Dict[str, Any]) -> "AgentResult":
+    """Put the final answer's ``claims`` (a list) on the result's context as JSON; a
+    missing, empty or non-list value adds nothing (the platform then reads the
+    answer as declaring no claims)."""
+    claims = action.get("claims")
+    if isinstance(claims, list) and claims:
+        res.context[ANSWER_CLAIMS_KEY] = json.dumps(claims, ensure_ascii=False, default=str)
+    return res
 
 
 def _ledger_refs_of(out: Any) -> List[str]:

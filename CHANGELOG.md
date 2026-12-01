@@ -5,6 +5,17 @@ described by their git history.
 
 ## Unreleased
 
+### Added
+
+- **The final answer can state its claims** (ENG-3274). `final_answer` takes an optional
+  `claims` list: each claim's text, its type (`descriptive`, `explanatory`, `causal`,
+  `estimate`, `forecast` or `lead`) and what backs it (`backed_by.study`, or
+  `backed_by.records`: the ledger ids it was read from). The loop puts the list on the
+  result's context as JSON under `_answer_claims` (`react.ANSWER_CLAIMS_KEY`), and the
+  kernel hands it to its final-answer checks unchanged. A missing or empty list adds
+  nothing. With the study plugin, an analytic claim needs a study that reported, and a lead
+  must be labelled as one in the answer.
+
 ## 0.1.9 (2026-11-30)
 
 Gets the fixes merged since 0.1.8 to live agents. A run whose every retry is cut off at the
