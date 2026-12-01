@@ -1994,10 +1994,13 @@ def run_think(
                 if recurrence_enabled:
                     avec = embed_fn(action_text(name, args)) if embed_fn else None
                     cards_now = _base_engine(wm).cards
-                    if count_failed_duplicates(name, args, avec, cards_now, recurrence_threshold) >= 2:
-                        replies[call_id] = json.dumps({"error": (
-                            f"vetoed: {name!r} already failed with similar arguments. Change your "
-                            "approach.")})
+                    failed_dups = count_failed_duplicates(name, args, avec, cards_now,
+                                                          recurrence_threshold)
+                    if failed_dups >= 2:
+                        # The same note as the single-call veto: what the agent can
+                        # change to go on (T-20261201-a-blocked-study-agent-asks-the-person-to).
+                        replies[call_id] = json.dumps({"error": _nudge(
+                            "vetoed", tool=repr(name), count=failed_dups)})
                         continue
                     if count_successful_duplicates(name, args, avec, cards_now, recurrence_threshold) >= 1:
                         replies[call_id] = json.dumps({"error": (

@@ -144,7 +144,7 @@ def test_spawn_subagent_is_gone():
     assert "spawn_subagent" not in _CONTROL_ACTION_NAMES
     assert not hasattr(SubstrateClient, "spawn_subagent")
     from cambrian_agent_sdk import prompt_library as pl
-    assert pl.get("react-control-verbs").version == 2
+    assert pl.get("react-control-verbs").version >= 2
     assert "spawn" not in pl.get("react-control-verbs").body
     stale = {"_subagent": "1", "_subagent_may_spawn": "false", "_subagent_toolset": ""}
     assert _offered(Worker(agent_id="w"), stale) == ["propose_memory_note", "propose_skill"]

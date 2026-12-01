@@ -5,6 +5,20 @@ described by their git history.
 
 ## Unreleased
 
+### Changed
+
+- **A vetoed call says how to go on** (ENG-3304). When the recurrence veto blocks a
+  repeated failed call, the note now says the call was not run and what the agent can
+  change: a new id, corrected arguments, a different design, another tool, or a final
+  answer that says what failed. Getting past a tool failure is the agent's decision, not a
+  question for the person (`react-nudges` v7). The parallel read-only path sends the same
+  note. The gate now counts a call with a different id argument (`id` or `*_id`) as a new
+  action, so a retry under a new id is not vetoed as a near-duplicate.
+- **`ask_person` says what may be asked** (ENG-3304). The tool text limits questions to
+  what the person knows: dates, goals, domain facts and decisions. It rules out platform
+  internals (ids, blocks, operators, tool errors) and method choices
+  (`react-control-verbs` v3).
+
 ## 0.1.10 (2026-12-01)
 
 Lets live agents state the claims in their final answer. `final_answer` takes an optional

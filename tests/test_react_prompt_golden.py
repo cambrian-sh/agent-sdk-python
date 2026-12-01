@@ -461,9 +461,6 @@ _PRE_MOVE = {
         "To write a large file, write it in SECTIONS: create it with the first "
         "part, then append each further part in its own call (or split the "
         "work across several smaller calls)."),
-    ("vetoed", (("tool", "'x'"), ("count", 2))): (
-        "<note>VETOED: 'x' already failed 2 times with similar "
-        "arguments. Do NOT retry it — change your approach or give a final answer.</note>"),
     ("retry-once", (("tool", "'x'"),)): (
         "<note>'x' already failed once. Retrying once more — if it fails "
         "again, change your approach.</note>"),
@@ -485,6 +482,14 @@ _PRE_MOVE = {
 @pytest.mark.parametrize("section,values", list(_PRE_MOVE), ids=lambda v: str(v)[:30])
 def test_nudges_match_pre_move_text(section, values):
     assert react._nudge(section, **dict(values)) == _PRE_MOVE[(section, values)]
+
+
+def test_vetoed_nudge_v6_matches_pre_move_text():
+    """react-nudges v7 rewrote vetoed (T-20261201-a-blocked-study-agent-asks-the-person-to);
+    v6 keeps the pre-move text."""
+    assert pl.fragment("react-nudges", "vetoed", version=6).render({"tool": "'x'", "count": 2}) == (
+        "<note>VETOED: 'x' already failed 2 times with similar "
+        "arguments. Do NOT retry it — change your approach or give a final answer.</note>")
 
 
 def test_legacy_build_prompt_trajectory_header_unchanged():

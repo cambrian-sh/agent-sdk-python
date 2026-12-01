@@ -120,7 +120,7 @@ def test_nudges_v6_keep_v5_sections_byte_identical():
     for name, frag in v5.items():
         assert v6[name].body == frag.body, name
     assert set(v6) - set(v5) == {"invalid-args"}
-    assert pl.get("react-nudges").version == 6
+    assert pl.get("react-nudges").version >= 6
     assert react._nudge("invalid-args", tool="'x'", error="Expecting value") == (
         "<note>The arguments of your call to 'x' were not valid JSON (Expecting value), so it was "
         "not executed. Call it again with its arguments as one well-formed JSON object.</note>")

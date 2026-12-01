@@ -28,6 +28,30 @@ from .working_memory import ToolCard, _cosine, action_text
 DEFAULT_THRESHOLD = 0.85
 
 
+def _is_id_key(key) -> bool:
+    k = str(key).lower()
+    return k == "id" or k.endswith("_id")
+
+
+def _ids_differ(a, b) -> bool:
+    """True when two calls name different ids: a top-level argument called ``id``
+    or ending in ``_id`` that is present in either call with a different value.
+
+    An id names WHICH thing a call acts on, so a call with a new id is a new action,
+    not a cosmetic variation of the failed one, however close the rest of the
+    arguments embed. The veto note tells the agent that a new id is a way on
+    (T-20261201-a-blocked-study-agent-asks-the-person-to: a design retried under a
+    new study id embedded within the threshold and would have been vetoed again).
+    Keyed on argument names only, never on a tool name.
+    """
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    for k in set(a) | set(b):
+        if _is_id_key(k) and a.get(k) != b.get(k):
+            return True
+    return False
+
+
 def count_failed_duplicates(
     tool: str,
     args,
@@ -40,7 +64,8 @@ def count_failed_duplicates(
     A prior card counts when it is a failure (``status`` error/denied), names the
     **same tool**, and matches the proposed action either **exactly** (identical
     canonical args) or **semantically** (``cosine(action embeddings) >= threshold``).
-    ``0`` means a novel action — the gate lets it through.
+    A semantic match does not count when the two calls name different ids
+    (:func:`_ids_differ`). ``0`` means a novel action — the gate lets it through.
     """
     sig = action_text(tool, args)
     n = 0
@@ -49,7 +74,8 @@ def count_failed_duplicates(
             continue
         if action_text(c.tool, c.args) == sig:
             n += 1
-        elif action_vec and c.action_vec and _cosine(action_vec, c.action_vec) >= threshold:
+        elif (action_vec and c.action_vec and not _ids_differ(args, c.args)
+              and _cosine(action_vec, c.action_vec) >= threshold):
             n += 1
     return n
 
