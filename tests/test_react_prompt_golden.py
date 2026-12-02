@@ -68,6 +68,18 @@ memory section already says there is none). ``golden/react_prompts_v8.json`` is 
 regenerated golden and ``test_v8_differs_from_v7_only_by_memoryless_native_rules``
 pins the delta: only native renders with memory off change. The text protocol keeps
 its rules (the frozen fallback).
+
+T-20261202-the-agent-loop-prompts-stop-contradicting-each (2026-12-03) is the next:
+the native prompts contradicted each other and the study path. react-action-protocol
+v6 drops "memory_query FIRST" and defers to a skill or step that names its first tool,
+and replaces "do trivial math yourself" with the one arithmetic rule (no number you
+computed yourself); react-anti-patterns v4 drops the stale inline cap; react-constraints
+v5 names the moves after a veto instead of "change your approach" (and drops the cosine
+threshold); react-nudges v8 does the same in retry-once and lane-stuck; react-tools v4
+and the native capability-missing section stop naming a planner.
+``golden/react_prompts_v9.json`` is the regenerated golden and
+``test_v9_differs_from_v8_only_in_native_renders`` pins the delta. The text protocol
+stays the frozen fallback.
 """
 import itertools
 import json
@@ -92,7 +104,9 @@ GOLDEN_V6 = json.loads((Path(__file__).parent / "golden" / "react_prompts_v6.jso
                        .read_text(encoding="utf-8"))
 GOLDEN_V7 = json.loads((Path(__file__).parent / "golden" / "react_prompts_v7.json")
                        .read_text(encoding="utf-8"))
-GOLDEN = json.loads((Path(__file__).parent / "golden" / "react_prompts_v8.json")
+GOLDEN_V8 = json.loads((Path(__file__).parent / "golden" / "react_prompts_v8.json")
+                       .read_text(encoding="utf-8"))
+GOLDEN = json.loads((Path(__file__).parent / "golden" / "react_prompts_v9.json")
                     .read_text(encoding="utf-8"))
 
 EVIDENCE_RULE = (
@@ -246,10 +260,10 @@ def test_v6_differs_from_v5_only_by_the_capability_missing_rule():
     assert CAPABILITY_MISSING_RULE != NO_SUBSTITUTE_RULE
     for key, want in GOLDEN_V5["anti_patterns"].items():
         if key.startswith("True|"):
-            assert GOLDEN["anti_patterns"][key] == [
+            assert GOLDEN_V6["anti_patterns"][key] == [
                 CAPABILITY_MISSING_RULE if ln == NO_SUBSTITUTE_RULE else ln for ln in want], key
         else:
-            assert GOLDEN["anti_patterns"][key] == want, key
+            assert GOLDEN_V6["anti_patterns"][key] == want, key
     for part in ("protocol", "constraints", "turn", "nudges", "tools"):
         assert GOLDEN_V6[part] == GOLDEN_V5[part], part
 
@@ -258,7 +272,7 @@ def test_v7_differs_from_v6_only_by_bounded_resolve():
     """react-action-protocol v4 swaps the native resolution section; react-tools v3
     rewrites the resolve_cid description; every other render is v6's."""
     old_sec = pl.fragment("react-action-protocol", "resolution-native", version=3).render()
-    new_sec = pl.fragment("react-action-protocol", "resolution-native").render()
+    new_sec = pl.fragment("react-action-protocol", "resolution-native", version=4).render()
     assert "capped at 3" in old_sec and "capped" not in new_sec
     assert "answer_ref" in new_sec and "find" in new_sec
     for key, want in GOLDEN_V6["protocol"].items():
@@ -273,11 +287,11 @@ def test_v7_differs_from_v6_only_by_bounded_resolve():
     for name in pl.sections(pl.get_version("react-action-protocol", 3)):
         if name != "resolution-native":
             assert (pl.fragment("react-action-protocol", name, version=3).body
-                    == pl.fragment("react-action-protocol", name).body), name
+                    == pl.fragment("react-action-protocol", name, version=4).body), name
     for name in pl.sections(pl.get_version("react-tools", 2)):
         if name != "resolve-cid":
             assert (pl.fragment("react-tools", name, version=2).body
-                    == pl.fragment("react-tools", name).body), name
+                    == pl.fragment("react-tools", name, version=3).body), name
 
 
 GROUND_FIRST_NATIVE = ("- Ground first: call memory_query at least once before answering, "
@@ -287,22 +301,77 @@ GROUND_FIRST_NATIVE = ("- Ground first: call memory_query at least once before a
 def test_v8_differs_from_v7_only_by_memoryless_native_rules():
     """react-action-protocol v5: a native render with memory off drops the ground-first
     line (it named a verb the agent does not have); every other render is v7's."""
-    rules = pl.fragment("react-action-protocol", "rules-native").render()
-    nomem = pl.fragment("react-action-protocol", "rules-native-nomemory").render()
+    rules = pl.fragment("react-action-protocol", "rules-native", version=5).render()
+    nomem = pl.fragment("react-action-protocol", "rules-native-nomemory", version=5).render()
     assert rules.replace(GROUND_FIRST_NATIVE, "", 1) == nomem
     assert "memory_query" not in nomem
     for key, want in GOLDEN_V7["protocol"].items():
         native, mem = key.split("|")[1:3]
         if native == "True" and mem == "False":
-            assert GOLDEN["protocol"][key] == want.replace(rules, nomem, 1), key
-            assert "Ground first" not in GOLDEN["protocol"][key], key
+            assert GOLDEN_V8["protocol"][key] == want.replace(rules, nomem, 1), key
+            assert "Ground first" not in GOLDEN_V8["protocol"][key], key
         else:
-            assert GOLDEN["protocol"][key] == want, key
+            assert GOLDEN_V8["protocol"][key] == want, key
     for part in ("constraints", "anti_patterns", "turn", "nudges", "tools"):
-        assert GOLDEN[part] == GOLDEN_V7[part], part
+        assert GOLDEN_V8[part] == GOLDEN_V7[part], part
     for name in pl.sections(pl.get_version("react-action-protocol", 4)):
         assert (pl.fragment("react-action-protocol", name, version=4).body
-                == pl.fragment("react-action-protocol", name).body), name
+                == pl.fragment("react-action-protocol", name, version=5).body), name
+
+
+# ENG-3419 (T-20261202-the-agent-loop-prompts-stop-contradicting-each): the sections
+# each new version rewrites; every other section is byte-identical to the version before.
+V9_REWRITES = {
+    ("react-action-protocol", 5): {"memory-native", "rules-native", "rules-native-nomemory",
+                                   "answer-capability-missing-native"},
+    ("react-anti-patterns", 3): {"native"},
+    ("react-constraints", 4): {"native"},
+    ("react-nudges", 7): {"retry-once", "lane-stuck", "lane-stuck-failing"},
+    ("react-tools", 3): {"report-capability-missing"},
+}
+
+
+def test_v9_differs_from_v8_only_in_native_renders():
+    """Every text-protocol render is v8's (the frozen fallback); only native renders
+    change, and only in the rewritten sections."""
+    for (pid, old), rewritten in V9_REWRITES.items():
+        assert pl.get(pid).version == old + 1, pid
+        names = pl.sections(pl.get_version(pid, old))
+        assert set(pl.sections(pl.get(pid))) == set(names), pid
+        for name in names:
+            same = (pl.fragment(pid, name, version=old).body == pl.fragment(pid, name).body)
+            assert same == (name not in rewritten), (pid, name)
+    for part in ("protocol", "constraints", "anti_patterns"):
+        for key, want in GOLDEN_V8[part].items():
+            native = key.split("|")[1] == "True" if part == "protocol" else key.startswith("True|")
+            if not native:
+                assert GOLDEN[part][key] == want, (part, key)
+    for part in ("turn", "nudges", "tools", "build_prompt"):
+        assert GOLDEN[part] == GOLDEN_V8[part], part
+
+
+def test_v9_native_prompts_no_longer_contradict_each_other():
+    """The contradictions the 2026-12-03 prompt audit listed are gone from what a native
+    agent is sent, with memory on and off."""
+    for mem in ("True", "False"):
+        for key, text in GOLDEN["protocol"].items():
+            if key.split("|")[1] != "True" or key.split("|")[2] != mem:
+                continue
+            assert "Do this FIRST" not in text, key
+            assert "trivial math" not in text, key
+            assert "planner" not in text, key
+            assert "Never compute a number that goes into your answer yourself" in text, key
+            if mem == "True":
+                assert "names the first tool to call, call that tool first" in text, key
+    for key, lines in GOLDEN["anti_patterns"].items():
+        if key.startswith("True|"):
+            assert not any("capped at 3" in ln for ln in lines), key
+    for key, lines in GOLDEN["constraints"].items():
+        if key.startswith("True|"):
+            assert not any("cosine" in ln or "Change your approach" in ln for ln in lines), key
+    for section in ("retry-once", "lane-stuck", "lane-stuck-failing"):
+        assert "change your approach" not in pl.fragment("react-nudges", section).body.lower(), section
+    assert "planner" not in pl.fragment("react-tools", "report-capability-missing").body
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -326,16 +395,16 @@ def test_capability_missing_renders_add_only_their_section(native):
         if name == "resolution-native":
             continue
         assert (pl.fragment("react-action-protocol", name, version=2).body
-                == pl.fragment("react-action-protocol", name).body), name
+                == pl.fragment("react-action-protocol", name, version=5).body), name
     for name in pl.sections(pl.get_version("react-tools", 1)):
         if name == "resolve-cid":
             continue
         assert (pl.fragment("react-tools", name, version=1).body
-                == pl.fragment("react-tools", name).body), name
+                == pl.fragment("react-tools", name, version=3).body), name
 
 
 def test_native_agents_get_the_deliverable_rules_and_v3_is_unchanged():
-    assert pl.get("react-constraints").version == 4
+    assert pl.get("react-constraints").version == 5
     native = helpers.default_constraints(native_tools=True)
     for rule in DELIVERABLE_RULES:
         assert rule in native
@@ -349,7 +418,7 @@ def test_native_agents_get_the_deliverable_rules_and_v3_is_unchanged():
 def test_native_agents_are_told_to_yield_not_substitute():
     """The rule is in what a native agent's system prompt carries (v3: reworded to name
     report_capability_missing first), and v1/v2 (released) are unchanged."""
-    assert pl.get("react-anti-patterns").version == 3
+    assert pl.get("react-anti-patterns").version == 4
     assert CAPABILITY_MISSING_RULE in helpers.default_anti_patterns(native_tools=True)
     v2_native = pl.fragment("react-anti-patterns", "native", version=2).render({"chunk": "c"})
     assert NO_SUBSTITUTE_RULE in v2_native and CAPABILITY_MISSING_RULE not in v2_native
@@ -361,7 +430,7 @@ def test_native_agents_are_told_to_yield_not_substitute():
 def test_released_prompt_versions_are_unchanged():
     """C4: a released version is never edited in place. v2 of both changed prompts
     still renders the pre-change text."""
-    assert pl.get("react-constraints").version == 4
+    assert pl.get("react-constraints").version == 5
     # react-turn v4 only ADDS the acting-for section
     # (T-20261107-delegated-steps-name-the-conversation-owner-in); every v3 section is
     # byte-identical, so the goldens above are unaffected.
@@ -481,7 +550,13 @@ _PRE_MOVE = {
 
 @pytest.mark.parametrize("section,values", list(_PRE_MOVE), ids=lambda v: str(v)[:30])
 def test_nudges_match_pre_move_text(section, values):
-    assert react._nudge(section, **dict(values)) == _PRE_MOVE[(section, values)]
+    if section == "retry-once":
+        # react-nudges v8 names the moves instead of "change your approach" (ENG-3419);
+        # v7 keeps the pre-move text.
+        got = pl.fragment("react-nudges", section, version=7).render(dict(values))
+    else:
+        got = react._nudge(section, **dict(values))
+    assert got == _PRE_MOVE[(section, values)]
 
 
 def test_vetoed_nudge_v6_matches_pre_move_text():

@@ -63,7 +63,9 @@ def test_nudges_v7_changes_only_the_vetoed_section():
     v7 = pl.sections(pl.get_version("react-nudges", 7))
     assert set(v6) == set(v7)
     assert {n for n in v6 if v6[n].body != v7[n].body} == {"vetoed"}
-    assert pl.get("react-nudges").version == 7
+    # react-nudges v8 (ENG-3419) rewrites retry-once and lane-stuck; vetoed is unchanged.
+    assert pl.get("react-nudges").version >= 7
+    assert pl.fragment("react-nudges", "vetoed").body == v7["vetoed"].body
 
 
 def _failed(tool_name, args, vec):
