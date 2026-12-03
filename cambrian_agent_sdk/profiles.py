@@ -94,7 +94,7 @@ MODEL_ROLES = ("planner", "verifier", "router", "memory", "facts")
 _FIELDS = {
     "name", "description", "capabilities", "skills", "tools", "model", "trust_tier",
     "max_tool_rounds", "max_tokens", "role", "version", "examples", "streams_output",
-    "sandbox_paths", "python_packages",
+    "sandbox_paths", "python_packages", "context_budget_tokens",
 }
 _REQUIRED = ("name", "description", "capabilities", "skills", "tools", "trust_tier", "role")
 
@@ -127,6 +127,8 @@ _SANDBOX_PATH = re.compile(r"^(/|~[/\\]|[A-Za-z]:[/\\]|\\\\)")
 
 _MAX_TOOL_ROUNDS = (1, 64)
 _MAX_TOKENS = (256, 131072)
+#: context_budget_tokens bounds (Go agentprofile.ContextBudgetBounds; ENG-3547).
+_CONTEXT_BUDGET = (4000, 1000000)
 
 
 class InvalidProfile(ValueError):
@@ -338,6 +340,10 @@ class Profile:
     model: str = ""
     max_tool_rounds: Optional[int] = None
     max_tokens: Optional[int] = None
+    #: ENG-3547: the agent's whole-prompt budget (ContextConfig.budget_tokens), for an
+    #: agent whose working floor is above the deployment's worker prompt budget. The
+    #: runtime applies it as the agent's context_config (the lane handoff still wins).
+    context_budget_tokens: Optional[int] = None
     version: str = "1.0.0"
     examples: Tuple[str, ...] = ()
     #: ADR-0139 amendment 2026-11-06: the agent pushes its own live step output
@@ -631,6 +637,7 @@ def parse_profile(
 
     max_tool_rounds = _int_field(data, "max_tool_rounds", _MAX_TOOL_ROUNDS, where)
     max_tokens = _int_field(data, "max_tokens", _MAX_TOKENS, where)
+    context_budget_tokens = _int_field(data, "context_budget_tokens", _CONTEXT_BUDGET, where)
 
     if skills_dir is not None:
         index = skill_index(skills_dir)
@@ -650,7 +657,8 @@ def parse_profile(
         name=name, description=description, capabilities=tuple(capabilities),
         skills=tuple(skills), tools=tuple(tools), trust_tier=trust_tier, role=role,
         model=model, max_tool_rounds=max_tool_rounds, max_tokens=max_tokens,
-        version=version, examples=tuple(examples), streams_output=streams_output,
+        context_budget_tokens=context_budget_tokens, version=version, examples=tuple(examples),
+        streams_output=streams_output,
         sandbox_paths=sandbox_paths, python_packages=python_packages, path=path,
         warnings=tuple(warnings),
     )

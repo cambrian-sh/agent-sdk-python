@@ -196,6 +196,13 @@ class ContextConfig:
     # Phase 2.
     phase2_enabled: bool = True
     summary_max_tokens: int = 1200
+    # ENG-3547: phase 2 (one summariser model call) runs only when it pays off: the
+    # summary would bring the prompt under budget, or it frees at least this share
+    # of the budget (percent). An agent whose working floor (system tier, pinned
+    # skill, protected tail) is over budget otherwise summarised one or two turns
+    # every round, each call 7-21 s, to save a few hundred tokens (E1 run 28).
+    # 0 = summarise whenever the summary frees any tokens at all.
+    phase2_min_gain_pct: int = 25
     # Guard: content above this is not sent to the summariser (compaction fails
     # loudly and falls back to phase 1 only).
     summariser_input_max_tokens: int = 48000
@@ -663,6 +670,24 @@ class DefaultContextEngine:
         logger.log(level, "context_" + ev.get("event", "compaction"), extra=safe_extra(
             {k: v for k, v in ev.items() if k != "event"}))
 
+    def _phase2_pays_off(self, tokens_now: int, middle_tokens: int, path: str) -> bool:
+        """ENG-3547: whether summarising ``middle_tokens`` of history is worth a model
+        call. The summary replaces the middle AND the previous summary, and may be as
+        long as ``summary_max_tokens``, so the gain is at most middle + old summary -
+        summary_max_tokens. It pays off when the prompt then fits the budget, or when
+        the gain is at least ``phase2_min_gain_pct`` percent of the budget. Otherwise
+        phase 1's placeholders stand and no model call is made (logged, not silent)."""
+        cfg = self.config
+        gain = middle_tokens + estimate_tokens(self._summary) - cfg.summary_max_tokens
+        fits = tokens_now - gain <= cfg.budget_tokens
+        min_gain = cfg.budget_tokens * max(cfg.phase2_min_gain_pct, 0) // 100
+        if gain > 0 and (fits or gain >= min_gain):
+            return True
+        self._event(event="compaction_skipped", phase=2, path=path,
+                    reason="a summary would not pay off", tokens=tokens_now,
+                    budget=cfg.budget_tokens, gain=gain, min_gain=min_gain)
+        return False
+
     def _summarise(self, turns_text: str, path: str) -> Optional[str]:
         """Phase 2 with the guard. Returns the summary, or None after a LOUD failure."""
         if self._summariser is None:
@@ -860,6 +885,8 @@ class DefaultContextEngine:
                         tokens=prompt_tokens - saved, budget=self.config.budget_tokens)
             return changed
         turns = "\n".join(self._render_item(it) for it in middle)
+        if not self._phase2_pays_off(prompt_tokens - saved, estimate_tokens(turns), "text"):
+            return changed
         summary = self._summarise(turns, "text")
         if summary is None:
             return changed
@@ -940,6 +967,8 @@ class DefaultContextEngine:
             return changed
         lo, hi = middle[0][0], middle[-1][1]
         raw = conversation[lo:hi]
+        if not self._phase2_pays_off(before - saved, self.conversation_tokens(raw), "native"):
+            return changed
         summary = self._summarise(_render_turns(raw), "native")
         if summary is None:
             return changed

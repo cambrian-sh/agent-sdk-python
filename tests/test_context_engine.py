@@ -219,7 +219,8 @@ def test_phase2_summary_replaces_middle_turns_when_still_over_budget():
 
 def test_phase2_failure_is_loud_and_drops_nothing(caplog):
     eng = ce.DefaultContextEngine(ce.ContextConfig(budget_tokens=100, protect_tail=1,
-                                                   tool_output_compact_chars=100000),
+                                                   tool_output_compact_chars=100000,
+                                                   summary_max_tokens=10),
                                   summariser=lambda prev, turns: (_ for _ in ()).throw(RuntimeError("boom")))
     for i in range(4):
         eng.record_tool_call(ce.ToolCard(tool="fetch", args={"k": i}, status="ok", summary="s"),
@@ -239,7 +240,8 @@ def test_phase2_guard_refuses_content_larger_than_the_summariser_window():
     called = []
     eng = ce.DefaultContextEngine(ce.ContextConfig(budget_tokens=100, protect_tail=1,
                                                    tool_output_compact_chars=100000,
-                                                   summariser_input_max_tokens=50),
+                                                   summariser_input_max_tokens=50,
+                                                   summary_max_tokens=10),
                                   summariser=lambda p, t: called.append(1) or "s")
     for i in range(3):
         eng.record_tool_call(ce.ToolCard(tool="fetch", args={"k": i}, status="ok", summary="s"),
@@ -250,7 +252,8 @@ def test_phase2_guard_refuses_content_larger_than_the_summariser_window():
 
 
 def test_native_phase2_keeps_tool_call_groups_intact_and_folds_into_head():
-    eng = ce.DefaultContextEngine(ce.ContextConfig(budget_tokens=50, protect_tail=1),
+    eng = ce.DefaultContextEngine(ce.ContextConfig(budget_tokens=50, protect_tail=1,
+                                                   summary_max_tokens=10),
                                   summariser=lambda prev, turns: "## Goal\nNATIVE-SUMMARY")
     eng.add_skill("audit", "SKILL-BODY", "Loaded skill 'audit'.")
     conv = [{"role": "user", "content": "HEAD"}]
