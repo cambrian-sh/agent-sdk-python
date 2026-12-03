@@ -1978,23 +1978,29 @@ def run_think(
             # gate, the tool budget, the bound). Each executed call is one history step.
             replies: Dict[str, str] = {}
             to_run: List[Tuple[str, str, Dict[str, Any]]] = []
-            served: Dict[str, Any] = {}
+            served_outs: Dict[str, Any] = {}
             for call_id, name, args in action["calls"]:
                 # A re-read of an output compaction placeholdered is served from the
                 # engine, not re-executed and not a duplicate. It still costs a round.
+                # ENG-3548: a declared read-only tool is re-run instead (its state
+                # may have moved on), past the repeat gate like a served re-read.
                 prior = _take_compacted(wm, name, args)
-                if prior is not None and tool_rounds < max_tool_rounds:
+                reread = prior is not None and _declared_read_only(system_tools, name)
+                if prior is not None and not reread and tool_rounds < max_tool_rounds:
                     tool_rounds += 1
-                    served[call_id] = prior
+                    served_outs[call_id] = prior
                     logger.info("react_compacted_reread_served",
                                 extra={"round": round_no, "tool": name})
                     continue
+                if reread:
+                    logger.info("react_compacted_reread_rerun",
+                                extra={"round": round_no, "tool": name})
                 if len(to_run) >= _MAX_PARALLEL_READ_ONLY:
                     replies[call_id] = json.dumps({"error": (
                         f"not executed: at most {_MAX_PARALLEL_READ_ONLY} read-only calls run in "
                         "one turn. Re-issue this call if you still need it.")})
                     continue
-                if recurrence_enabled:
+                if recurrence_enabled and not reread:
                     avec = embed_fn(action_text(name, args)) if embed_fn else None
                     cards_now = _base_engine(wm).cards
                     failed_dups = count_failed_duplicates(name, args, avec, cards_now,
@@ -2021,12 +2027,13 @@ def run_think(
                                                              start_ns=_par_t0)
                          for call_id, name, args in to_run}
             outs = _run_parallel(agent, to_run, task)
-            outs.update(served)
+            outs.update(served_outs)
             engine = _base_engine(wm)
             for call_id, name, args in action["calls"]:
                 if call_id in outs:
-                    _note_call(wm, call_id, name, args)
                     out = outs[call_id]
+                    full_body_str = out if isinstance(out, str) else json.dumps(out, default=str)
+                    _note_call(wm, call_id, name, args, raw=full_body_str)
                     own_ledger_refs.update(_ledger_refs_of(out))
                     _run_trace.tool_call(agent, task, name=name, args=args, result=out,
                                          call_id=call_id, round_no=round_no,
@@ -2035,7 +2042,6 @@ def run_think(
                                          executed_by="kernel" if call_id in _par_sids else "agent")
                     card = ToolCard.from_result(
                         name, args, out, summarizer=getattr(agent, "tool_summarizer", None))
-                    full_body_str = out if isinstance(out, str) else json.dumps(out, default=str)
                     engine.record_tool_call(card, full_body_str)
                     content = _tool_turn_content(engine, out, name)
                 else:
@@ -2070,13 +2076,21 @@ def run_think(
             # the model asking for that content back, not an idempotent spin. Serve it
             # from the engine below (no re-execution) and skip the recurrence gate.
             served = _take_compacted(wm, name, args)
+            # ENG-3548: a declared read-only tool is re-run, not served: the stored
+            # copy is the OLD state (a study's status read with wait), and re-running
+            # a read is safe. It is the same re-read, so it skips the gate too.
+            reread = served is not None and _declared_read_only(system_tools, name)
+            if reread:
+                served = None
+                logger.info("react_compacted_reread_rerun",
+                            extra={"round": round_no, "tool": name})
 
             # ADR-0041 D4: recurrent reconciliation gate. Before committing the
             # action, reconcile it against the episodic buffer — a local escalation
             # ladder (mirrors ADR-0037 D3) that stops the loop re-issuing a failing
             # call. wm.cards is the FULL episodic buffer (even cards 0041-03 evicted
             # from the prompt), so the gate's memory is complete.
-            if recurrence_enabled and served is None:
+            if recurrence_enabled and served is None and not reread:
                 avec = embed_fn(action_text(name, args)) if embed_fn else None
                 failed_dups = count_failed_duplicates(name, args, avec, wm.cards, recurrence_threshold)
                 if failed_dups >= 2:
@@ -2240,7 +2254,7 @@ def run_think(
             # The result is sent as JSON where possible; a provider expects a string,
             # and a Python repr would be a shape the model has to guess at.
             if conversation and pending_tool_call_id:
-                _note_call(wm, pending_tool_call_id, name, args)
+                _note_call(wm, pending_tool_call_id, name, args, raw=full_body_str)
                 conversation.append({
                     "role": "tool",
                     "tool_call_id": pending_tool_call_id,
@@ -3061,10 +3075,25 @@ def _take_compacted(wm, name: str, args: Any) -> Any:
     return body
 
 
-def _note_call(wm, tool_call_id: str, name: str, args: Any) -> None:
+def _note_call(wm, tool_call_id: str, name: str, args: Any, raw: Optional[str] = None) -> None:
+    """Tell the engine which action a native tool turn answered, with the tool's raw
+    output (unfenced), which is what compaction keeps (ENG-3548)."""
     fn = getattr(_base_engine(wm), "note_tool_call", None)
     if fn is not None and tool_call_id:
-        fn(tool_call_id, name, args)
+        fn(tool_call_id, name, args, raw=raw)
+
+
+def _declared_read_only(system_tools: Optional[List[Dict]], name: str) -> bool:
+    """True when the kernel named ``name`` a declared read-only tool on the menu
+    (``read_only``, from the ListTools x-tool-read-only header: the tool's owner
+    declared read effects only). Such a call is safe to re-run and its answer may
+    change as the state it reads moves on, so a repeat is re-run, never served from
+    a stored copy (ENG-3548) nor blocked as already done (ENG-3549). Fail closed: a
+    local @tool or an unmarked entry is not read-only."""
+    for t in system_tools or []:
+        if isinstance(t, dict) and t.get("name") == name:
+            return t.get("read_only") is True
+    return False
 
 
 # ── Bounded re-opening (owner decision A3, 2026-11-12) ────────────────────────

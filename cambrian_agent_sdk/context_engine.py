@@ -377,6 +377,11 @@ class DefaultContextEngine:
         # re-reading-a-compacted). action signature -> cid; tool_call id -> signature.
         self._sig_by_tid: Dict[str, str] = {}
         self._compacted_by_sig: Dict[str, str] = {}
+        # tool_call id -> the tool's RAW output (ENG-3548). The native tool turn is
+        # already fenced (or an oversize preview placeholder); compaction stores this
+        # raw body instead, so a served re-read or a resolve window is fenced exactly
+        # once, at render time. Dropped once the turn is compacted.
+        self._raw_by_tid: Dict[str, str] = {}
         self._native_head: Optional[str] = None
         self.archive: List[Any] = []          # raw history replaced by a summary
         self.events: List[Dict[str, Any]] = []
@@ -500,17 +505,24 @@ class DefaultContextEngine:
     def is_compaction_cid(self, cid: str) -> bool:
         return cid in self._local
 
-    def note_tool_call(self, tool_call_id: str, tool: str, args: Any) -> None:
+    def note_tool_call(self, tool_call_id: str, tool: str, args: Any,
+                       raw: Optional[str] = None) -> None:
         """Native path: remember which action a tool_call id answered, so compacting
-        its reply can be matched to a later re-issue of the same action."""
+        its reply can be matched to a later re-issue of the same action. ``raw`` is
+        the tool's unfenced output: compaction stores it, never the rendered turn."""
         if tool_call_id:
             from .working_memory import action_text
             self._sig_by_tid[tool_call_id] = action_text(tool, args)
+            if raw is not None:
+                self._raw_by_tid[tool_call_id] = raw
 
     def take_compacted_output(self, tool: str, args: Any) -> Optional[str]:
         """The raw output of an earlier identical call that compaction placeholdered,
         or None. Taken once: the body is back in context after this, so a further
-        identical call with nothing compacted in between is a real duplicate."""
+        identical call with nothing compacted in between is a real duplicate.
+
+        The body is the tool's raw output, never a rendered (fenced) turn: the
+        caller fences it once (ENG-3548)."""
         from .working_memory import action_text
         cid = self._compacted_by_sig.pop(action_text(tool, args), None)
         return self._local.get(cid) if cid else None
@@ -689,13 +701,14 @@ class DefaultContextEngine:
                         chars=len(body))
         return max(saved, 0)
 
-    def _placeholder(self, tool: str, body: str, cid: str) -> str:
+    def _placeholder(self, tool: str, body: str, cid: str, chars: Optional[int] = None) -> str:
         """The placeholder of a cleared tool output: its run-ledger id when the kernel
         recorded it (readable with ledger_get), else the SDK cid (ADR-0150 D7)."""
+        n = len(body) if chars is None else chars
         ref = ledger_ref_of(body)
         if ref:
-            return _cp("placeholder-ledger", tool=tool, chars=len(body), ref=ref)
-        return _cp("placeholder", tool=tool, chars=len(body), cid=cid)
+            return _cp("placeholder-ledger", tool=tool, chars=n, ref=ref)
+        return _cp("placeholder", tool=tool, chars=n, cid=cid)
 
     def _compact_native_turn(self, m: Dict[str, Any], names: Dict[str, str]) -> Tuple[str, int]:
         """Replace one native tool turn's content by its placeholder, in place: the
@@ -706,13 +719,21 @@ class DefaultContextEngine:
         tid = m.get("tool_call_id", "")
         body = m.get("content") or ""
         window = self._window_by_tid.get(tid)
+        raw = self._raw_by_tid.pop(tid, None)
         if window is not None:
             cid, page, pages, total = window
             m["content"] = _cp("placeholder-window", cid=cid, page=page, pages=pages,
                                chars=total or len(body))
         else:
-            cid = self._store(body)
-            m["content"] = self._placeholder(names.get(tid) or "the tool", body, cid)
+            # ENG-3548: store the RAW output, not the rendered turn. The turn is
+            # fenced (or an oversize preview whose cid already holds the raw body):
+            # storing it served a fence inside a fence, or the pointer again.
+            # The ledger reference is still read from the rendered turn: there a
+            # kernel result's _ledger_ref is visible, a local tool's echo is not.
+            stored = raw if raw is not None else body
+            cid = self._store(stored)
+            m["content"] = self._placeholder(names.get(tid) or "the tool", body, cid,
+                                             chars=len(stored))
             sig = self._sig_by_tid.get(tid)
             if sig:
                 self._compacted_by_sig[sig] = cid

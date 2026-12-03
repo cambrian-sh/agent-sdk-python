@@ -193,6 +193,45 @@ def _header_safe(value: str) -> str:
     cleaned = " ".join(cleaned.split())  # collapse runs of whitespace, strip ends
     return cleaned[:_MAX_HEADER_QUERY]
 
+#: ListTools response header naming the listed tools their owner declared read-only
+#: (cambrian-core network.ToolReadOnlyHeader). Their menu entries carry
+#: ``read_only: True``; the ReAct loop re-runs a repeated call of such a tool instead
+#: of serving a stored copy or blocking it as already done (ENG-3548, ENG-3549).
+READ_ONLY_TOOLS_HEADER = "x-tool-read-only"
+
+
+def _header_names(call: Any, key: str) -> List[str]:
+    """The comma-separated names a gRPC response header carries; [] when absent or
+    unreadable (the headers are advisory)."""
+    names: List[str] = []
+    if call is None:
+        return names
+    try:
+        for k, value in call.initial_metadata() or ():
+            if k == key:
+                names.extend(n.strip() for n in str(value).split(",") if n.strip())
+    except Exception:  # noqa: BLE001 — an advisory header never fails the menu
+        return []
+    return names
+
+
+def _tool_menu(resp: Any, read_only: List[str]) -> List[Dict]:
+    """The menu entries of a ListTools response; ``read_only`` marks the declared reads."""
+    ro = set(read_only)
+    out: List[Dict] = []
+    for t in resp.tools:
+        entry: Dict[str, Any] = {
+            "name": t.name,
+            "description": t.description,
+            "schema_json": t.schema_json,
+            "dangerous": t.dangerous,
+        }
+        if t.name in ro:
+            entry["read_only"] = True
+        out.append(entry)
+    return out
+
+
 def configure_logging(level: int = logging.INFO) -> None:
     """Install SlogHandler for Substrate-compatible structured JSON logs."""
     from ._logging import configure_logging as _cfg
@@ -869,18 +908,14 @@ class SubstrateClient:
         if lease:
             md.append(("x-lease-id", lease))
         try:
-            resp = self._stub.ListTools(cambrian_pb2.ListToolsRequest(), metadata=md)
+            with_call = getattr(self._stub.ListTools, "with_call", None)
+            if with_call is not None:
+                resp, call = with_call(cambrian_pb2.ListToolsRequest(), metadata=md)
+            else:  # a stub without with_call (a test double): no response headers
+                resp, call = self._stub.ListTools(cambrian_pb2.ListToolsRequest(), metadata=md), None
         except Exception:  # noqa: BLE001 — degrade to an empty menu, never crash
             return []
-        return [
-            {
-                "name": t.name,
-                "description": t.description,
-                "schema_json": t.schema_json,
-                "dangerous": t.dangerous,
-            }
-            for t in resp.tools
-        ]
+        return _tool_menu(resp, _header_names(call, READ_ONLY_TOOLS_HEADER))
 
     def find_tools(
         self, query: str, k: int = 0, full: bool = False, session_token_id: str = "",
@@ -912,22 +947,8 @@ class SubstrateClient:
             resp, call = self._stub.ListTools.with_call(cambrian_pb2.ListToolsRequest(), metadata=md)
         except Exception:  # noqa: BLE001 — degrade to an empty menu, never crash
             return [], []
-        tools = [
-            {
-                "name": t.name,
-                "description": t.description,
-                "schema_json": t.schema_json,
-                "dangerous": t.dangerous,
-            }
-            for t in resp.tools
-        ]
-        outside: List[str] = []
-        try:
-            for key, value in call.initial_metadata() or ():
-                if key == "x-tool-outside-step":
-                    outside.extend(n.strip() for n in str(value).split(",") if n.strip())
-        except Exception:  # noqa: BLE001 — the header is advisory
-            outside = []
+        tools = _tool_menu(resp, _header_names(call, READ_ONLY_TOOLS_HEADER))
+        outside = _header_names(call, "x-tool-outside-step")
         return tools, list(dict.fromkeys(outside))
 
     def list_skills(
