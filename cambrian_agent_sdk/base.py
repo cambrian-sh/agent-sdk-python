@@ -99,6 +99,10 @@ class CognitiveAgent(Agent):
     #: reached any CognitiveAgent. One default, one place (ADR-0139 Phase 0). Set an
     #: int on the subclass to cap a deliberately short-answer agent.
     max_tokens: Optional[int] = None
+    #: Asked for on each model call. A generator that cannot apply it (the kernel
+    #: reports it ignored, e.g. a proxy without sampling) is not asked again on that
+    #: lease; every call's result and run-trace span record what was asked, sent and
+    #: applied (SubstrateClient).
     temperature: float = 0.7
 
     #: Lifetime of the cached system prompt in think() (ADR-0139 D1): ``"short"``

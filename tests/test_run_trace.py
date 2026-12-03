@@ -150,3 +150,47 @@ def test_start_helpers_are_noops_without_env(tmp_path, monkeypatch):
     assert run_trace.tool_call_start(object(), AgentTask(), name="x", args={}) == ""
     assert list(tmp_path.iterdir()) == []
     run_trace._reset_for_tests()
+
+
+def test_model_call_span_records_the_settings_sent_and_applied(trace_dir):
+    """ENG-3422 through the ReAct loop on the real SubstrateClient: each chat span
+    carries the temperature and output cap sent, whether the temperature was applied
+    and what the kernel ignored; once the lease's generator ignored the temperature,
+    later calls do not send it and the span records it was asked and not applied."""
+    from cambrian_agent_sdk import SubstrateClient
+    from cambrian_agent_sdk._proto import cambrian_pb2 as pb
+
+    class _Stub:
+        def __init__(self):
+            self.reqs = []
+
+        def GenerateWithTools(self, req, timeout=None, metadata=None):
+            self.reqs.append(req)
+            if len(self.reqs) == 1:
+                calls = [pb.ModelToolCallProto(id="call_1", name="lookup", arguments_json='{"invoice": "7"}')]
+                return pb.GenerateWithToolsResponse(stop_reason="tool_use", tool_calls=calls, model="claude-haiku-5-5",
+                                                    ignored=["temperature"], usage=pb.GenerateUsage(input_tokens=1))
+            final = pb.ModelToolCallProto(id="f", name="final_answer", arguments_json='{"answer": "120.00"}')
+            return pb.GenerateWithToolsResponse(stop_reason="tool_use", tool_calls=[final], model="claude-haiku-5-5",
+                                                usage=pb.GenerateUsage(input_tokens=1))
+
+    stub = _Stub()
+    bot = ToolBot("bot-1")
+    bot.substrate = SubstrateClient(stub=stub, agent_id="bot-1")
+    bot.think(AgentTask(text="what is the total of invoice 7?", session_token_id="lease-9"),
+              max_tool_rounds=3)
+    assert len(stub.reqs) >= 2
+    assert stub.reqs[0].options.HasField("temperature")
+    assert not stub.reqs[1].options.HasField("temperature")
+    chats = [s["attributes"] for s in _spans(trace_dir)
+             if s["attributes"].get(run_trace.PHASE_ATTR) != run_trace.PHASE_START
+             and s["attributes"]["gen_ai.operation.name"] == "chat"]
+    first, second = chats[0], chats[1]
+    assert first["gen_ai.request.temperature"] == pytest.approx(0.7)
+    assert first["gen_ai.request.max_tokens"] > 0
+    assert first["cambrian.request.temperature_applied"] is False
+    assert first["cambrian.response.ignored"] == ["temperature"]
+    assert first["gen_ai.response.model"] == "claude-haiku-5-5"
+    assert "gen_ai.request.temperature" not in second
+    assert second["cambrian.request.temperature_requested"] == pytest.approx(0.7)
+    assert second["cambrian.request.temperature_applied"] is False

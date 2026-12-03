@@ -139,6 +139,12 @@ class GenerateResult:
     reply carried no usage block). On ``GenerateViaModelStream`` the SDK also sent
     the flattened prompt, so nothing was lost; on ``GenerateWithTools`` the system
     blocks were dropped and ``"system"`` is added to ``ignored``.
+
+    The settings of the call (recorded on the agent's run trace): ``temperature_requested``
+    is what the caller asked for, ``temperature_sent`` what went on the wire (``None``
+    when the client withheld it because the lease's generator ignored it before),
+    ``max_tokens_sent`` the output cap sent, and ``temperature_applied`` whether the
+    model ran with the temperature asked for (``None`` when none was asked).
     """
 
     text: str = ""
@@ -149,6 +155,10 @@ class GenerateResult:
     model: str = ""
     usage_tokens: int = 0
     legacy_kernel: bool = False
+    temperature_requested: Optional[float] = None
+    temperature_sent: Optional[float] = None
+    max_tokens_sent: Optional[int] = None
+    temperature_applied: Optional[bool] = None
 
     def __iter__(self) -> Iterator[Any]:
         # The pre-C1 3-tuple (text, tool_calls, stop_reason).
@@ -178,6 +188,10 @@ class GenerateResult:
             "model": self.model,
             "usage_tokens": self.usage_tokens,
             "legacy_kernel": self.legacy_kernel,
+            "temperature_requested": self.temperature_requested,
+            "temperature_sent": self.temperature_sent,
+            "max_tokens_sent": self.max_tokens_sent,
+            "temperature_applied": self.temperature_applied,
         }
 
 

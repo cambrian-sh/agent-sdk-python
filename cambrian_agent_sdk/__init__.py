@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import OrderedDict
 from decimal import Decimal as _Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -295,6 +296,22 @@ def _fill_result_from(out, msg, *, structured: bool, tools: bool) -> None:
         logger.info("llm_fields_ignored", extra={"ignored": list(out.ignored), "model": out.model})
 
 
+#: Leases remembered as running on a generator that ignores temperature (bounded:
+#: a lease is one run or one step, so old ones are simply forgotten).
+_WITHHELD_LEASES_MAX = 512
+
+
+def _record_settings(out, *, requested, sent, max_tokens) -> None:
+    """The settings of one call on ``out`` (a GenerateResult): asked, sent, applied."""
+    out.temperature_requested = None if requested is None else float(requested)
+    out.temperature_sent = None if sent is None else float(sent)
+    out.max_tokens_sent = None if max_tokens is None else int(max_tokens)
+    if requested is None:
+        out.temperature_applied = None
+    else:
+        out.temperature_applied = sent is not None and "temperature" not in (out.ignored or [])
+
+
 def _map_generate_error(exc, *, tools: bool):
     """A gRPC error from a managed generation call -> the typed SDK exception.
 
@@ -365,6 +382,31 @@ class SubstrateClient:
         self._stub = stub  # injectable for tests; otherwise lazily dialed
         self._agent_id = agent_id
         self._lock = threading.Lock()
+        # Leases whose generator reported temperature ignored: later calls on them do
+        # not ask for it again (a setting the generator cannot apply is not requested;
+        # the result still records what was asked and that it was not applied).
+        self._no_temperature: "OrderedDict[str, bool]" = OrderedDict()
+
+    def _temperature_to_send(self, lease: str, temperature):
+        """``temperature``, or None when this lease's generator ignored it before."""
+        if temperature is None or not lease:
+            return temperature
+        with self._lock:
+            return None if lease in self._no_temperature else temperature
+
+    def _note_ignored(self, lease: str, out) -> None:
+        """Remember a lease whose generator ignored the temperature it was sent."""
+        if not lease or out.temperature_sent is None or "temperature" not in (out.ignored or []):
+            return
+        with self._lock:
+            first = lease not in self._no_temperature
+            self._no_temperature[lease] = True
+            self._no_temperature.move_to_end(lease)
+            while len(self._no_temperature) > _WITHHELD_LEASES_MAX:
+                self._no_temperature.popitem(last=False)
+        if first:
+            logger.info("llm_temperature_withheld", extra={
+                "model": out.model, "reason": "the generator serving this lease ignores temperature"})
 
     def _ensure(self) -> None:
         # Double-checked locking: avoids the lock cost on the hot path after
@@ -460,10 +502,11 @@ class SubstrateClient:
         from ._proto import cambrian_pb2
         from .llm import GenerateResult as _Result
 
+        sent_temperature = self._temperature_to_send(session_token_id, temperature)
         req, structured = self._build_stream_request(
             cambrian_pb2, session_token_id, prompt=prompt, system=system, messages=messages,
             response_schema=response_schema, cache_ttl=cache_ttl, max_tokens=max_tokens,
-            temperature=temperature, stop=stop, strict=strict)
+            temperature=sent_temperature, stop=stop, strict=strict)
         out = result if result is not None else _Result()
         timeout_secs = (timeout_ms / 1000.0) if timeout_ms > 0 else None
         md = [("x-agent-id", self._agent_id)] if self._agent_id else []
@@ -478,6 +521,8 @@ class SubstrateClient:
         except grpc.RpcError as exc:
             raise _map_generate_error(exc, tools=False) from exc
         out.text = "".join(texts)
+        _record_settings(out, requested=temperature, sent=sent_temperature, max_tokens=max_tokens)
+        self._note_ignored(session_token_id, out)
 
     def generate_request(
         self,
@@ -626,9 +671,10 @@ class SubstrateClient:
                 parameters_json=params,
             ))
 
+        sent_temperature = self._temperature_to_send(session_token_id, temperature)
         req = cambrian_pb2.GenerateWithToolsRequest(
             lease_id=session_token_id,
-            options=_generate_options(cambrian_pb2, max_tokens, temperature, stop, strict),
+            options=_generate_options(cambrian_pb2, max_tokens, sent_temperature, stop, strict),
             tools=pb_tools,
             messages=_pb_messages(cambrian_pb2, msgs),
             system=_pb_system(cambrian_pb2, blocks),
@@ -650,6 +696,8 @@ class SubstrateClient:
             for tc in resp.tool_calls
         ])
         _fill_result_from(out, resp, structured=bool(blocks or schema), tools=True)
+        _record_settings(out, requested=temperature, sent=sent_temperature, max_tokens=max_tokens)
+        self._note_ignored(session_token_id, out)
         return out
 
     def get_context_node(self, cid: str, session_token_id: str = "") -> Optional["ContextNode"]:

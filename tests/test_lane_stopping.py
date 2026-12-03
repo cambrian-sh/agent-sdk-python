@@ -194,3 +194,20 @@ def test_keep_recent_tool_results_from_env(monkeypatch):
 def test_ledger_ref_of():
     assert ledger_ref_of('{"cid": "led_ab12", "x": 1}') == "led_ab12"
     assert ledger_ref_of('{"cid": "ctx-1"}') == ""
+
+
+def test_the_lane_cap_replaces_the_agents_own_cap():
+    """ENG-3422, the round cap an agent runs under: as the single-agent lane's agent
+    the lane's cap (stamped on the task, execution.lane.single_agent.max_tool_rounds)
+    replaces the agent's own max_tool_rounds (a profile's, e.g. the study designer's
+    24); outside the lane the agent's own cap holds."""
+    turns = [_call(i, "counter", {"n": i}) for i in range(4)] + [_final()]
+    res = run_think(_bot(_LLM(list(turns))), _lane_task(rounds=10), max_tool_rounds=2,
+                    seed_system_tools=False, recurrence_enabled=False)
+    assert res.data.decode() == "done" and not res.metadata  # 4 rounds ran past the agent's 2
+
+    import pytest
+    from cambrian_agent_sdk.react import ReActLoopError
+    with pytest.raises(ReActLoopError, match=r"budget \(2\) exceeded"):  # the agent's own cap
+        run_think(_bot(_LLM(list(turns))), AgentTask(text="x"), max_tool_rounds=2,
+                  seed_system_tools=False, recurrence_enabled=False)

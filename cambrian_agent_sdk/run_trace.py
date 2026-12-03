@@ -303,10 +303,37 @@ def model_call(agent, task, *, path: str, round_no: int, system: Optional[List[D
             attrs["gen_ai.usage.input_tokens"] = getattr(usage, "input_tokens", 0)
             attrs["gen_ai.usage.output_tokens"] = getattr(usage, "output_tokens", 0)
             attrs["gen_ai.usage.cache_read.input_tokens"] = getattr(usage, "cache_read_tokens", 0)
+        attrs.update(settings_attrs(res))
         w.span("chat " + (model or "model"), attrs, kind="CLIENT", start_ns=start_ns, error=error,
                trace_key=getattr(task, "session_token_id", "") or "", span_id=span_id)
     except Exception as exc:  # noqa: BLE001 - tracing must never break the loop
         logger.debug("run_trace_model_call_failed", extra={"err": str(exc)})
+
+
+def settings_attrs(res: Any) -> Dict[str, Any]:
+    """The model call's settings as span attributes (names as the kernel's run trace
+    uses them): the temperature and output cap sent, the temperature asked for when
+    the client withheld it, whether it was applied, and the fields the kernel ignored.
+    Empty for a result that carries none (a legacy text call, a test double)."""
+    out: Dict[str, Any] = {}
+    if res is None:
+        return out
+    sent = getattr(res, "temperature_sent", None)
+    requested = getattr(res, "temperature_requested", None)
+    if sent is not None:
+        out["gen_ai.request.temperature"] = sent
+    if requested is not None and requested != sent:
+        out["cambrian.request.temperature_requested"] = requested
+    max_tokens = getattr(res, "max_tokens_sent", None)
+    if max_tokens is not None:
+        out["gen_ai.request.max_tokens"] = max_tokens
+    applied = getattr(res, "temperature_applied", None)
+    if isinstance(applied, bool):
+        out["cambrian.request.temperature_applied"] = applied
+    ignored = getattr(res, "ignored", None)
+    if isinstance(ignored, (list, tuple)) and ignored:
+        out["cambrian.response.ignored"] = list(ignored)
+    return out
 
 
 def context_event(agent, task, name: str, attributes: Dict[str, Any]) -> None:

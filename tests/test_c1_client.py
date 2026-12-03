@@ -240,3 +240,54 @@ def test_error_mid_stream_is_mapped():
     stub = _Stub(error_after=(1, _RpcError(grpc.StatusCode.UNAVAILABLE, "gone")))
     with pytest.raises(ModelUnavailable):
         _client(stub).generate("l", "p")
+
+
+# ── settings asked, sent and applied (ENG-3422) ──────────────────────────────
+
+def test_ignored_temperature_is_not_asked_again_on_that_lease():
+    """A generator that ignores temperature (the kernel lists it in ``ignored``) is not
+    asked for it again on the same lease; the result records what was asked, what was
+    sent and that it was not applied. Another lease still asks once."""
+    stub = _Stub()  # its final chunk reports temperature ignored
+    c = _client(stub)
+    first = c.generate_request("lease-1", prompt="a", temperature=0.7, max_tokens=64)
+    assert stub.stream_reqs[0].options.HasField("temperature")
+    assert (first.temperature_requested, first.temperature_sent, first.max_tokens_sent) == (
+        pytest.approx(0.7), pytest.approx(0.7), 64)
+    assert first.temperature_applied is False
+
+    second = c.generate_request("lease-1", prompt="b", temperature=0.7, max_tokens=64)
+    assert not stub.stream_reqs[1].options.HasField("temperature")
+    assert second.temperature_requested == pytest.approx(0.7)
+    assert second.temperature_sent is None and second.temperature_applied is False
+    assert second.to_dict()["temperature_applied"] is False
+
+    c.generate_request("lease-2", prompt="c", temperature=0.7)
+    assert stub.stream_reqs[2].options.HasField("temperature")
+
+
+def test_applied_temperature_keeps_being_sent():
+    stub = _Stub(chunks=[pb.GenerateChunk(text="ok", is_final=True, usage=_usage(), model="m-1")])
+    c = _client(stub)
+    for _ in range(2):
+        res = c.generate_request("lease-1", prompt="a", temperature=0.2)
+        assert res.temperature_applied is True and res.temperature_sent == pytest.approx(0.2)
+    assert all(r.options.HasField("temperature") for r in stub.stream_reqs)
+
+
+def test_no_temperature_asked_records_none():
+    res = _client(_Stub()).generate_request("lease-1", prompt="a")
+    assert res.temperature_requested is None and res.temperature_applied is None
+
+
+def test_tools_path_withholds_an_ignored_temperature():
+    resp = pb.GenerateWithToolsResponse(text="x", stop_reason="end_turn", usage=_usage(),
+                                        model="claude-haiku-5-5", ignored=["temperature"])
+    stub = _Stub(tools_resp=resp)
+    c = _client(stub)
+    tools = [{"name": "echo", "description": "", "parameters": {"type": "object"}}]
+    a = c.generate_with_tools("lease-1", [{"role": "user", "content": "hi"}], tools, temperature=0.7)
+    b = c.generate_with_tools("lease-1", [{"role": "user", "content": "hi"}], tools, temperature=0.7)
+    assert stub.tools_reqs[0].options.HasField("temperature")
+    assert not stub.tools_reqs[1].options.HasField("temperature")
+    assert a.temperature_applied is False and b.temperature_sent is None and b.model == "claude-haiku-5-5"
