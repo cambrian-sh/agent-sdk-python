@@ -19,6 +19,7 @@ is why exact hashing alone is insufficient.
 
 from __future__ import annotations
 
+import re
 from typing import List, Optional
 
 from .working_memory import ToolCard, _cosine, action_text
@@ -33,21 +34,43 @@ def _is_id_key(key) -> bool:
     return k == "id" or k.endswith("_id")
 
 
-def _ids_differ(a, b) -> bool:
-    """True when two calls name different ids: a top-level argument called ``id``
-    or ending in ``_id`` that is present in either call with a different value.
+# A name-like value: one token with no whitespace that starts like a name, a path
+# or a file name (``pcba``, ``smt_line``, ``/data/a.csv``, ``hello.txt``). It names
+# WHICH thing a call acts on. Numbers and magnitudes (``1M``, ``+1048576``) and
+# free text are left to the semantic match: changing them is a cosmetic variation.
+_NAME_TOKEN = re.compile(r"[A-Za-z_/.~][\w./:@~-]*")
 
-    An id names WHICH thing a call acts on, so a call with a new id is a new action,
-    not a cosmetic variation of the failed one, however close the rest of the
-    arguments embed. The veto note tells the agent that a new id is a way on
-    (T-20261201-a-blocked-study-agent-asks-the-person-to: a design retried under a
-    new study id embedded within the threshold and would have been vetoed again).
-    Keyed on argument names only, never on a tool name.
+
+def _is_name_token(v) -> bool:
+    return isinstance(v, str) and len(v) <= 256 and _NAME_TOKEN.fullmatch(v) is not None
+
+
+def _targets_differ(a, b) -> bool:
+    """True when two calls name different targets, so they are not the same action
+    however close their arguments embed.
+
+    Two calls name different targets when:
+
+    - an argument called ``id`` or ending in ``_id`` is present in either call with
+      a different value (a design retried under a new study id is a new action);
+    - an argument holds a name-like token in both calls and the tokens differ
+      (``list_objects`` on kind ``pcba`` is not a retry of a failed call on kind
+      ``smt_line``: in a live run the semantic match vetoed the working call).
+
+    Free text and numbers still go to the semantic match, so ``find -size
+    +1048576`` then ``find -size +1M`` stays a repeat. Keyed on top-level argument
+    names and values only, never on a tool name.
     """
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
     for k in set(a) | set(b):
-        if _is_id_key(k) and a.get(k) != b.get(k):
+        va, vb = a.get(k), b.get(k)
+        if va == vb:
+            continue
+        if _is_id_key(k):
+            return True
+        # A change of case only (``PCBA`` for ``pcba``) is cosmetic: same target.
+        if _is_name_token(va) and _is_name_token(vb) and va.casefold() != vb.casefold():
             return True
     return False
 
@@ -64,8 +87,8 @@ def count_failed_duplicates(
     A prior card counts when it is a failure (``status`` error/denied), names the
     **same tool**, and matches the proposed action either **exactly** (identical
     canonical args) or **semantically** (``cosine(action embeddings) >= threshold``).
-    A semantic match does not count when the two calls name different ids
-    (:func:`_ids_differ`). ``0`` means a novel action — the gate lets it through.
+    A semantic match does not count when the two calls name different targets
+    (:func:`_targets_differ`). ``0`` means a novel action — the gate lets it through.
     """
     sig = action_text(tool, args)
     n = 0
@@ -74,7 +97,7 @@ def count_failed_duplicates(
             continue
         if action_text(c.tool, c.args) == sig:
             n += 1
-        elif (action_vec and c.action_vec and not _ids_differ(args, c.args)
+        elif (action_vec and c.action_vec and not _targets_differ(args, c.args)
               and _cosine(action_vec, c.action_vec) >= threshold):
             n += 1
     return n
@@ -96,7 +119,8 @@ def count_successful_duplicates(
 
     A prior card counts when it succeeded (``status`` ``"ok"``), names the **same
     tool**, and matches the proposed action either **exactly** (identical canonical
-    args) or **semantically** (``cosine >= threshold``). It is **content-keyed, not
+    args) or **semantically** (``cosine >= threshold``), unless the two calls name
+    different targets (:func:`_targets_differ`). It is **content-keyed, not
     count-keyed**: a multi-step plan of *distinct* successful calls never trips it —
     only re-running the *same* call does. ``0`` means a genuinely new action.
     """
@@ -107,6 +131,7 @@ def count_successful_duplicates(
             continue
         if action_text(c.tool, c.args) == sig:
             n += 1
-        elif action_vec and c.action_vec and _cosine(action_vec, c.action_vec) >= threshold:
+        elif (action_vec and c.action_vec and not _targets_differ(args, c.args)
+              and _cosine(action_vec, c.action_vec) >= threshold):
             n += 1
     return n

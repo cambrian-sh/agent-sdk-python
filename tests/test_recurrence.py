@@ -87,3 +87,54 @@ def test_successful_semantic_near_duplicate_detected():
     assert count_successful_duplicates(
         "write_file", {"path": "hello.txt", "content": "hi "}, proposed_vec, [prior], threshold=0.85
     ) == 1
+
+
+# ── which target a call names (live run: kind pcba vetoed after kind smt_line) ──
+
+
+def test_a_call_on_another_kind_is_not_a_repeat_of_a_failed_call():
+    """Two failed list_objects calls on kind smt_line must not veto kind pcba,
+    even when every call embeds alike."""
+    vec = [1.0, 0.0]
+    failed = [_failed("list_objects", {"kind": "smt_line", "fields": ["id"], "page_size": 5}, vec),
+              _failed("list_objects", {"kind": "smt_line", "page_size": 5}, vec)]
+    pcba = {"kind": "pcba", "fields": ["id", "line"], "page_size": 5}
+    assert count_failed_duplicates("list_objects", pcba, vec, failed) == 0
+
+
+def test_a_true_repeat_on_the_same_kind_is_still_counted():
+    vec = [1.0, 0.0]
+    failed = [_failed("list_objects", {"kind": "smt_line", "page_size": 5}, vec)] * 2
+    # same kind, cosmetic changes: a number and the case of the name
+    assert count_failed_duplicates("list_objects", {"kind": "smt_line", "page_size": 10},
+                                   vec, failed) == 2
+    assert count_failed_duplicates("list_objects", {"kind": "SMT_LINE", "page_size": 5},
+                                   vec, failed) == 2
+    # an exact repeat is counted whatever the embedding
+    assert count_failed_duplicates("list_objects", {"kind": "smt_line", "page_size": 5},
+                                   None, failed) == 2
+
+
+def test_another_path_or_object_name_is_a_new_target():
+    vec = [1.0, 0.0]
+    failed = [_failed("read_file", {"path": "/data/a.csv"}, vec)] * 2
+    assert count_failed_duplicates("read_file", {"path": "/data/b.csv"}, vec, failed) == 0
+
+
+def test_free_text_and_numbers_stay_semantic():
+    """Magnitudes and sentences are not names: a cosmetic change is still a repeat."""
+    vec = [1.0, 0.0]
+    failed = [_failed("find", {"size": "+1048576", "note": "big files"}, vec)] * 2
+    assert count_failed_duplicates("find", {"size": "+1M", "note": "the big files"},
+                                   vec, failed) == 2
+
+
+def test_already_done_guard_uses_the_same_target_identity():
+    """A successful call on one kind or id does not mark another as already done."""
+    vec = [1.0, 0.0]
+    ok = [_ok("list_objects", {"kind": "smt_line", "page_size": 5}, vec)]
+    assert count_successful_duplicates("list_objects", {"kind": "pcba", "page_size": 5},
+                                       vec, ok) == 0
+    assert count_successful_duplicates("get", {"id": "2"}, vec, [_ok("get", {"id": "1"}, vec)]) == 0
+    assert count_successful_duplicates("list_objects", {"kind": "smt_line", "page_size": 6},
+                                       vec, ok) == 1
