@@ -2011,7 +2011,11 @@ def run_think(
                         replies[call_id] = json.dumps({"error": _nudge(
                             "vetoed", tool=repr(name), count=failed_dups)})
                         continue
-                    if count_successful_duplicates(name, args, avec, cards_now, recurrence_threshold) >= 1:
+                    # ENG-3549: a declared read-only tool is never "already done" —
+                    # the state it reads may have moved on (a study's status).
+                    if (not _declared_read_only(system_tools, name)
+                            and count_successful_duplicates(name, args, avec, cards_now,
+                                                            recurrence_threshold) >= 1):
                         replies[call_id] = json.dumps({"error": (
                             "not executed: this exact call already succeeded this run; its result "
                             "is above.")})
@@ -2128,7 +2132,15 @@ def run_think(
                 if failed_dups == 1:
                     # Soft nudge (→ ReBind): warn, but allow this one retry (transient failures recover).
                     wm.add_text(_nudge("retry-once", tool=repr(name)))
-                elif count_successful_duplicates(name, args, avec, wm.cards, recurrence_threshold) >= 1:
+                elif (not _declared_read_only(system_tools, name)
+                      and count_successful_duplicates(name, args, avec, wm.cards,
+                                                      recurrence_threshold) >= 1):
+                    # ENG-3549: a tool its owner declared read-only is exempt: re-running
+                    # a read has no side effect and its answer may differ (a study read
+                    # with wait, whose state moved from contracted to cancelled). A read
+                    # that keeps returning the same answer is the lane's stuck detector's
+                    # (same action, same result) and the tool-round cap's to stop, since
+                    # each re-run spends a round.
                     # ADR-0041 D4 (symmetric guard): this exact action ALREADY
                     # SUCCEEDED this run. Re-running it is an idempotent no-op spin
                     # (e.g. writing the same file with the same content turn after
