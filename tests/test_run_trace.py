@@ -194,3 +194,25 @@ def test_model_call_span_records_the_settings_sent_and_applied(trace_dir):
     assert "gen_ai.request.temperature" not in second
     assert second["cambrian.request.temperature_requested"] == pytest.approx(0.7)
     assert second["cambrian.request.temperature_applied"] is False
+
+
+def test_writer_opens_an_existing_directory_without_creating_parents(tmp_path, monkeypatch):
+    """A sandboxed agent may not see the parents of its trace directory (the
+    Windows sandbox denies a stat of the drive root). An existing directory is opened as it
+    is; os.makedirs, which walks the parents, is never called for it."""
+    def no_makedirs(*a, **kw):
+        raise PermissionError(5, "Access is denied", "C:\\")
+
+    monkeypatch.setattr(run_trace.os, "makedirs", no_makedirs)
+    w = run_trace.RunTraceWriter(str(tmp_path), 50, "agent-probe")
+    w.span("chat", {"gen_ai.operation.name": "chat"})
+    files = list(tmp_path.glob("agent-probe-*.jsonl"))
+    assert len(files) == 1
+    assert json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])["name"] == "chat"
+
+
+def test_writer_creates_a_missing_directory(tmp_path):
+    d = tmp_path / "a" / "b"
+    w = run_trace.RunTraceWriter(str(d), 50, "agent-probe")
+    w.span("chat", {})
+    assert len(list(d.glob("*.jsonl"))) == 1

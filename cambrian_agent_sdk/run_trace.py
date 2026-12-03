@@ -15,6 +15,11 @@ and ``end_time_unix_nano`` 0. The file is appended and closed per line, so a
 follower (cambrian-benchmarks' ``usecases.watch``) sees a call while it runs. A
 reader that wants finished spans only skips the start events.
 
+Under the kernel's agent sandbox ``CAMBRIAN_TRACE_DIR`` names a folder in the
+agent's own scratch, not the kernel's directory: the agent cannot see that one.
+The kernel copies the files from the scratch folder into its directory when the
+agent process exits, so there they appear at exit, not while the agent runs.
+
 The kernel writes its own file to the same directory (model calls as the
 gateway saw them, kernel-executed tools, step outputs). The two join on
 ``cambrian.lease.id`` / ``cambrian.step.task_id``. Names follow
@@ -63,7 +68,12 @@ class RunTraceWriter:
     """Appends spans to ``<dir>/agent-<agent>-<stamp>-<pid>.jsonl``."""
 
     def __init__(self, directory: str, max_chars: int = _DEFAULT_MAX_CHARS, service: str = "cambrian-agent"):
-        os.makedirs(directory, exist_ok=True)
+        # An existing directory is used as it is. os.makedirs would stat every
+        # parent first, and a sandboxed agent may not see them: the stat of
+        # C:\ fails inside the Windows sandbox even when the directory itself
+        # is the agent's own. Only a missing directory is created.
+        if not os.path.isdir(directory):
+            os.makedirs(directory, exist_ok=True)
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in service)
         self.path = os.path.join(directory, f"{safe}-{stamp}-{os.getpid()}.jsonl")
