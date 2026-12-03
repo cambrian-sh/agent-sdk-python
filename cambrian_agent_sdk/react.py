@@ -688,27 +688,30 @@ _RESOLVE_TOOL_DEF = _control_def(
                     "find": {"type": "string",
                              "description": "search the body for this text; returns matches with their page numbers"}},
     ["cid"])
-# ENG-3274 (decisions/an-answerable-question-never-ends-without-a-study.md, layer 3):
-# the claims the answer makes, each typed and with what backs it. The kernel carries
-# them raw (cambrian-core domain.HandoffKeyAnswerClaims) and the platform checks them:
-# an explanatory, causal, estimate or forecast claim needs a reported study; a lead
-# needs a discovery or exploratory result and must be labelled a lead in the answer;
-# a descriptive claim names the records (ledger ids) it was read from.
+# The final answer's claims (the owner's decision of 3 Dec 2026 on study determinism,
+# ENG-3430): structured pointers at study results, never sentences. The kernel carries
+# them raw (cambrian-core domain.HandoffKeyAnswerClaims); the platform resolves each
+# against the study's evidence record and composes the answer's sentences itself, with
+# its own numbers, from a closed list of statement templates. The agent writes no claim
+# text and no number; a claim with any other field is refused.
 _ANSWER_CLAIMS_SCHEMA: Dict[str, Any] = {
     "type": "array",
-    "description": ("every claim your answer makes about the data: its text as it appears in the answer, its type, "
-                    "and what backs it. descriptive = what records show (backed_by.records: the ledger ids led_... "
-                    "you read it from); explanatory, causal, estimate, forecast = why something happened, an "
-                    "effect, a number estimated or a prediction, including hedged ones (\"may be due to\"), "
-                    "backed_by.study: a study that reported; lead = a candidate to investigate, labelled a lead in "
-                    "the answer, backed_by.study or backed_by.records of a discovery or exploratory result."),
+    "description": ("the claims your answer rests on, as pointers at study results; the platform composes "
+                    "the answer's sentences and numbers from the study records, so write no claim text and "
+                    "no number. kind: finding = a reported study's result the platform labelled a finding or "
+                    "an estimate; lead = a reported result to investigate further; cannot_rule_out = what a "
+                    "reported result leaves open; blocked = a study that will not report (stopped for a "
+                    "person, waiting for data, not answerable, cancelled). run and result name the result as "
+                    "the study's evidence record cites it (not needed for blocked). statement_template is a "
+                    "template id of that kind from the platform's closed list (the study-design skill lists "
+                    "them; a refusal names them)."),
     "items": {"type": "object", "properties": {
-        "text": {"type": "string"},
-        "type": {"type": "string", "enum": ["descriptive", "explanatory", "causal", "estimate", "forecast", "lead"]},
-        "backed_by": {"type": "object", "properties": {
-            "study": {"type": "string", "description": "a study id"},
-            "records": {"type": "array", "items": {"type": "string"}, "description": "ledger ids (led_...)"}}}},
-        "required": ["text", "type", "backed_by"]},
+        "kind": {"type": "string", "enum": ["finding", "lead", "blocked", "cannot_rule_out"]},
+        "study": {"type": "string", "description": "a study id"},
+        "run": {"type": "string", "description": "the run id the evidence record cites"},
+        "result": {"type": "string", "description": "the result name the evidence record cites"},
+        "statement_template": {"type": "string", "description": "a template id of this kind"}},
+        "required": ["kind", "study", "statement_template"], "additionalProperties": False},
 }
 _FINAL_ANSWER_TOOL_DEF = _control_def(
     "final_answer", {"answer": {"type": "string",

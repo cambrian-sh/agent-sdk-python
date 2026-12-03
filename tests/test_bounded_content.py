@@ -354,11 +354,12 @@ def test_ledger_refs_of(out, refs):
     assert react._ledger_refs_of(out) == refs
 
 
-# ENG-3274 (layer 3): the final answer's claims travel to the kernel raw, as JSON on
-# the result's context; an answer without claims adds nothing.
+# The final answer's structured claims travel to the kernel raw, as JSON on the result's
+# context; an answer without claims adds nothing.
 def test_final_answer_claims_travel_on_the_result_context():
-    claims = [{"text": "Yield fell in week 12", "type": "descriptive", "backed_by": {"records": ["led_own"]}},
-              {"text": "a lead: tool wear on line 3", "type": "lead", "backed_by": {"study": "study:s1"}}]
+    claims = [{"kind": "finding", "study": "study:s1", "run": "run-a", "result": "effect",
+               "statement_template": "finding_estimate"},
+              {"kind": "blocked", "study": "study:s2", "statement_template": "blocked_reason"}]
     sub = NativeSub([[("read_pdf", {"path": "r.pdf"})],
                      [("final_answer", {"answer": "Yield fell in week 12.", "claims": claims})]],
                     tools=_reader_tools())
@@ -372,9 +373,11 @@ def test_final_answer_claims_travel_on_the_result_context():
     assert react.ANSWER_CLAIMS_KEY not in res.context
 
 
-def test_final_answer_tool_offers_claims_with_their_types():
+def test_final_answer_tool_offers_structured_claims_without_text():
     defs, _ = react.build_tool_definitions(Bot(agent_id="b"), [], include_final=True)
     fa = next(d for d in defs if d["name"] == "final_answer")
     item = fa["parameters"]["properties"]["claims"]["items"]
-    assert item["properties"]["type"]["enum"] == ["descriptive", "explanatory", "causal", "estimate", "forecast", "lead"]
-    assert item["required"] == ["text", "type", "backed_by"]
+    assert item["properties"]["kind"]["enum"] == ["finding", "lead", "blocked", "cannot_rule_out"]
+    assert item["required"] == ["kind", "study", "statement_template"]
+    assert item["additionalProperties"] is False
+    assert "text" not in item["properties"]
