@@ -116,6 +116,23 @@ def _task_from_handoff(request, context) -> AgentTask:
     )
 
 
+#: The handoff key under which the kernel names the request options the generators
+#: serving the task's lease cannot apply (comma-separated, e.g. "temperature").
+LEASE_IGNORES_KEY = "_lease_ignores"
+
+
+def _seed_lease_facts(agent, task: AgentTask) -> None:
+    """Hand the kernel's facts about the task's lease to the agent's substrate client
+    before ``run()``, so its first model call already leaves off a setting the
+    generator cannot apply. A substrate without the hook (a test double) is skipped."""
+    ignored = (task.context or {}).get(LEASE_IGNORES_KEY, "")
+    if not ignored or not task.session_token_id:
+        return
+    note = getattr(getattr(agent, "substrate", None), "note_lease_ignores", None)
+    if callable(note):
+        note(task.session_token_id, ignored)
+
+
 def _handoff_from_result(result: AgentResult, request, agent_id: str):
     """Wrap an :class:`AgentResult` back into a proto ``Handoff`` response."""
     from ._proto import cambrian_pb2
@@ -202,6 +219,7 @@ class TraitServicer:
         from ._proto import cambrian_pb2
 
         task = _task_from_handoff(request, context)
+        _seed_lease_facts(self._agent, task)
         try:
             result = dispatch_run(self._agent, task)
         except Exception as exc:  # never crash the server: answer with a status

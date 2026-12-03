@@ -394,17 +394,33 @@ class SubstrateClient:
         with self._lock:
             return None if lease in self._no_temperature else temperature
 
-    def _note_ignored(self, lease: str, out) -> None:
-        """Remember a lease whose generator ignored the temperature it was sent."""
-        if not lease or out.temperature_sent is None or "temperature" not in (out.ignored or []):
-            return
+    def note_lease_ignores(self, lease: str, ignored) -> None:
+        """Seed what the kernel stated, on the handoff, about the generators serving
+        ``lease``: ``ignored`` is the ``_lease_ignores`` value (comma-separated option
+        names) or a list of them. A lease whose generators do not apply temperature
+        gets none sent from its first call; results still record the temperature
+        asked for and that it was not applied."""
+        if isinstance(ignored, str):
+            ignored = [f.strip() for f in ignored.split(",")]
+        if lease and "temperature" in (ignored or []) and self._withhold_temperature(lease):
+            logger.info("llm_temperature_withheld", extra={
+                "reason": "the generators serving this lease do not apply temperature"})
+
+    def _withhold_temperature(self, lease: str) -> bool:
+        """Remember ``lease`` as one whose calls send no temperature; True when new."""
         with self._lock:
             first = lease not in self._no_temperature
             self._no_temperature[lease] = True
             self._no_temperature.move_to_end(lease)
             while len(self._no_temperature) > _WITHHELD_LEASES_MAX:
                 self._no_temperature.popitem(last=False)
-        if first:
+        return first
+
+    def _note_ignored(self, lease: str, out) -> None:
+        """Remember a lease whose generator ignored the temperature it was sent."""
+        if not lease or out.temperature_sent is None or "temperature" not in (out.ignored or []):
+            return
+        if self._withhold_temperature(lease):
             logger.info("llm_temperature_withheld", extra={
                 "model": out.model, "reason": "the generator serving this lease ignores temperature"})
 
