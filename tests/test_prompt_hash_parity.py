@@ -17,7 +17,7 @@ from cambrian_agent_sdk import prompt_library as pl
 _CORE_PROMPTS = Path(__file__).resolve().parents[2] / "cambrian-core" / "prompts"
 _FIXTURE = _CORE_PROMPTS / "testdata" / "hash_cases.json"
 _needs_core = pytest.mark.skipif(not _FIXTURE.exists(),
-                                 reason="cambrian-core checkout not alongside sdk/")
+                                 reason="cambrian-core checkout not alongside sdk/ (CAMBR-DF192)")
 
 
 def _fixture():

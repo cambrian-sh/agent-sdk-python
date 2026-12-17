@@ -1,0 +1,20 @@
+# HQ repository layer (CAMBR-TK306). With this file the runner runs only gates.commit below, not its
+# own gate list. The test run moved to quality.tests, which also writes the JUnit report for HQ.
+repo: sdk
+quality:
+  tests:
+    # Acceptance tests live under tests/acceptance/ and name their scenario with
+    # record_property("scenarios", "Scenario: ENGINE-REQ-<n> <name>").
+    - name: pytest
+      level: unit
+      type: functional
+      command: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pytest_capped.ps1 --timeout-sec 600 -q --junitxml=.hq/out/junit.xml -o junit_family=xunit1
+      results: .hq/out/junit.xml
+      patterns: ["tests/**/test_*.py"]
+      groups:
+        - {level: acceptance, type: functional, packages: ["tests.acceptance.*"]}
+        - {level: unit, type: functional}
+gates:
+  commit:
+    - name: compile
+      command: python -I -m compileall -q cambrian_agent_sdk

@@ -65,7 +65,7 @@ def test_vendored_cambrian_stub_matches_core_proto(tmp_path: Path) -> None:
     if not (_CORE_PROTO / "cambrian.proto").is_file():
         if _REQUIRED:
             pytest.fail(f"{REQUIRE_ENV} is set but {_CORE_PROTO / 'cambrian.proto'} is missing")
-        pytest.skip("cambrian-core is not checked out next to the SDK")
+        pytest.skip("cambrian-core is not checked out next to the SDK (CAMBR-DF192)")
     out = tmp_path / "set.pb"
     well_known = Path(grpc_tools.__file__).parent / "_proto"
     rc = protoc.main(["protoc", f"-I{_CORE_PROTO}", f"-I{well_known}",

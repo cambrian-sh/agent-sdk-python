@@ -388,7 +388,7 @@ _CORE = Path(__file__).resolve().parents[2] / "cambrian-core"
 
 
 @pytest.mark.skipif(not (_CORE / "agents" / "profiles").is_dir(),
-                    reason="cambrian-core is not checked out beside sdk/")
+                    reason="cambrian-core is not checked out beside sdk/ (CAMBR-DF192)")
 def test_shipped_starter_profiles_validate():
     profs = load_profiles(_CORE / "agents" / "profiles", skills_dir=_CORE / "skills")
     assert set(profs) >= {"assistant", "researcher", "data-analyst"}

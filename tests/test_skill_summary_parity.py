@@ -24,7 +24,7 @@ def _cases():
     return json.loads(_FIXTURE.read_text(encoding="utf-8"))
 
 
-@pytest.mark.skipif(not _FIXTURE.exists(), reason="cambrian-core checkout not alongside sdk/")
+@pytest.mark.skipif(not _FIXTURE.exists(), reason="cambrian-core checkout not alongside sdk/ (CAMBR-DF192)")
 @pytest.mark.parametrize("case", _cases(), ids=lambda c: c["name"])
 def test_derive_summary_matches_go(case):
     assert react.derive_summary(case["name"], case["description"]) == case["want"]
