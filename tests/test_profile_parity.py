@@ -14,16 +14,16 @@ from pathlib import Path
 
 import pytest
 
+import core_checkout
 from cambrian_agent_sdk import profiles as pr
 
-_FIXTURE = (Path(__file__).resolve().parents[2] / "cambrian-core" / "internal"
+_FIXTURE = (core_checkout.root() / "internal"
             / "agentprofile" / "testdata" / "profile_cases.json")
-_needs_core = pytest.mark.skipif(not _FIXTURE.exists(),
-                                 reason="cambrian-core checkout not alongside sdk/ (CAMBR-DF192)")
+_needs_core = core_checkout.needs(_FIXTURE)
 
 
 def _fixture():
-    return json.loads(_FIXTURE.read_text(encoding="utf-8")) if _FIXTURE.exists() else {}
+    return json.loads(_FIXTURE.read_text(encoding="utf-8")) if not core_checkout.missing(_FIXTURE) else {}
 
 
 def _skills_dir(tmp_path: Path, skills):

@@ -5,10 +5,14 @@ quality:
   tests:
     # Acceptance tests live under tests/acceptance/ and name their scenario with
     # record_property("scenarios", "Scenario: ENGINE-REQ-<n> <name>").
+    # The parity tests compare sdk with core main (CAMBR-DF192): sdk-with-core.sh exports core
+    # main's current commit and sets CAMBRIAN_CORE_DIR, CAMBRIAN_CORE_COMMIT and
+    # CAMBRIAN_REQUIRE_CORE=1, so a missing core fails the run. A change that touches core and
+    # sdk together (a proto, a prompt, a fixture) merges in core first: this gate reads core main.
     - name: pytest
       level: unit
       type: functional
-      command: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pytest_capped.ps1 --timeout-sec 600 -q --junitxml=.hq/out/junit.xml -o junit_family=xunit1
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/sdk-with-core.sh powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pytest_capped.ps1 --timeout-sec 600 -q --junitxml=.hq/out/junit.xml -o junit_family=xunit1'
       results: .hq/out/junit.xml
       patterns: ["tests/**/test_*.py"]
       groups:

@@ -129,6 +129,12 @@ _guard_state: dict[str, Any] = {}
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    # CAMBR-DF192: in the HQ gates (CAMBRIAN_REQUIRE_CORE=1) the parity tests must run
+    # against the exported core main; a missing or empty copy stops the run, never a skip.
+    import core_checkout
+
+    if core_checkout.required() and core_checkout.problem():
+        raise pytest.UsageError(f"cambrian-core is required here: {core_checkout.problem()}")
     try:
         _guard_state["how"] = apply_memory_limit(memory_limit_mb())
     except (OSError, ValueError) as exc:  # never block a run on the guard itself; say so loudly
@@ -168,3 +174,22 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
     for grew, at, nodeid in sorted(_guard_state.get("raised", []), reverse=True)[:5]:
         if grew >= 50:
             terminalreporter.write_line(f"  peak +{grew} MB (to {at} MB): {nodeid}")
+
+
+def pytest_report_header(config: pytest.Config) -> str:
+    """Name the core the parity tests compare with (CAMBR-DF192)."""
+    import core_checkout
+
+    where = core_checkout.root()
+    sha = core_checkout.commit() or "unknown commit"
+    state = core_checkout.problem() or "found"
+    return f"cambrian-core for parity tests: {where} ({sha}; {state})"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _core_commit_in_report(record_testsuite_property: Any) -> None:
+    """Write the core commit into the JUnit report, so each run names its core."""
+    import core_checkout
+
+    record_testsuite_property("cambrian_core_dir", str(core_checkout.root()))
+    record_testsuite_property("cambrian_core_commit", core_checkout.commit() or "unknown")

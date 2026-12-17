@@ -12,19 +12,20 @@ from pathlib import Path
 
 import pytest
 
+import core_checkout
 from cambrian_agent_sdk import CognitiveAgent, react
 
-_FIXTURE = (Path(__file__).resolve().parents[2] / "cambrian-core" / "internal" / "skill"
+_FIXTURE = (core_checkout.root() / "internal" / "skill"
             / "discovery" / "testdata" / "summary_cases.json")
 
 
 def _cases():
-    if not _FIXTURE.exists():
+    if core_checkout.missing(_FIXTURE):
         return []
     return json.loads(_FIXTURE.read_text(encoding="utf-8"))
 
 
-@pytest.mark.skipif(not _FIXTURE.exists(), reason="cambrian-core checkout not alongside sdk/ (CAMBR-DF192)")
+@core_checkout.needs(_FIXTURE)
 @pytest.mark.parametrize("case", _cases(), ids=lambda c: c["name"])
 def test_derive_summary_matches_go(case):
     assert react.derive_summary(case["name"], case["description"]) == case["want"]

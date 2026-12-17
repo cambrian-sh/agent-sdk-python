@@ -45,12 +45,13 @@ def test_reserved_names_and_unserialisable_values_are_safe():
 import ast  # noqa: E402
 import pathlib  # noqa: E402
 
+import core_checkout  # noqa: E402
 from cambrian_agent_sdk._logging import LOG_RECORD_RESERVED, safe_extra  # noqa: E402
 
 _SDK = pathlib.Path(__file__).resolve().parents[1] / "cambrian_agent_sdk"
 #: the kernel-shipped Python agents (chat_agent, worker_agent, system agents), when the
 #: workspace sibling is present
-_CORE_AGENTS = pathlib.Path(__file__).resolve().parents[2] / "cambrian-core" / "agents"
+_CORE_AGENTS = core_checkout.root() / "agents"
 
 
 def test_safe_extra_renames_logrecord_attributes():
@@ -126,5 +127,5 @@ def _is_logging_call(node: ast.Call) -> bool:
 
 def test_no_logging_extra_can_overwrite_a_logrecord_attribute():
     assert _extra_violations(_SDK) == []
-    if _CORE_AGENTS.is_dir():
+    if not core_checkout.missing(_CORE_AGENTS):
         assert _extra_violations(_CORE_AGENTS) == []

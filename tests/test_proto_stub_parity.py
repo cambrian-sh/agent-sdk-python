@@ -5,8 +5,9 @@ core CI's proto-sync checks the ``.proto`` copies but not generated stubs
 (T-20261031-no-automated-check-that-vendored-proto-copies). This compares the
 stub's embedded descriptor with the source compiled by ``grpc_tools.protoc``:
 messages, fields, enum values and RPCs — insensitive to line endings and to the
-protoc version. It reads the sibling ``../cambrian-core`` checkout and skips
-when it is absent, so a standalone SDK checkout still runs green.
+protoc version. It reads core where ``core_checkout`` finds it (``CAMBRIAN_CORE_DIR``, else the
+sibling ``../cambrian-core``) and skips when it is absent, so a standalone SDK
+checkout still runs green.
 
 CI sets ``CAMBRIAN_SDK_REQUIRE_CORE_PROTO=1`` (``.github/workflows/ci.yml``,
 ENG-1608): there a missing core checkout or a missing ``grpc_tools`` fails the
@@ -20,8 +21,10 @@ from pathlib import Path
 
 import pytest
 
+import core_checkout
+
 REQUIRE_ENV = "CAMBRIAN_SDK_REQUIRE_CORE_PROTO"
-_REQUIRED = os.environ.get(REQUIRE_ENV, "").strip() not in ("", "0")
+_REQUIRED = os.environ.get(REQUIRE_ENV, "").strip() not in ("", "0") or core_checkout.required()
 
 if _REQUIRED:  # an ImportError here fails collection loudly, by design
     from google.protobuf import descriptor_pb2
@@ -33,7 +36,7 @@ import grpc_tools  # noqa: E402
 
 from cambrian_agent_sdk._proto import cambrian_pb2  # noqa: E402
 
-_CORE_PROTO = Path(__file__).resolve().parents[2] / "cambrian-core" / "api" / "proto"
+_CORE_PROTO = core_checkout.root() / "api" / "proto"
 
 
 def _schema(fdp):

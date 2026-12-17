@@ -9,19 +9,19 @@ constants. This file checks the Python loader and lint agree on all three.
 import json
 from pathlib import Path
 
+import core_checkout
 import pytest
 import test_prompt_lint as lint
 
 from cambrian_agent_sdk import prompt_library as pl
 
-_CORE_PROMPTS = Path(__file__).resolve().parents[2] / "cambrian-core" / "prompts"
+_CORE_PROMPTS = core_checkout.root() / "prompts"
 _FIXTURE = _CORE_PROMPTS / "testdata" / "hash_cases.json"
-_needs_core = pytest.mark.skipif(not _FIXTURE.exists(),
-                                 reason="cambrian-core checkout not alongside sdk/ (CAMBR-DF192)")
+_needs_core = core_checkout.needs(_FIXTURE)
 
 
 def _fixture():
-    return json.loads(_FIXTURE.read_text(encoding="utf-8")) if _FIXTURE.exists() else {}
+    return json.loads(_FIXTURE.read_text(encoding="utf-8")) if not core_checkout.missing(_FIXTURE) else {}
 
 
 @_needs_core

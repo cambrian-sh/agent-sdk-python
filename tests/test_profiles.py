@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+import core_checkout
+
 from cambrian_agent_sdk.profiles import (
     InvalidProfile,
     ProfileScopedSubstrate,
@@ -384,11 +386,10 @@ def test_scoped_substrate(skills):
 
 # ── the shipped starter profiles ─────────────────────────────────────────────
 
-_CORE = Path(__file__).resolve().parents[2] / "cambrian-core"
+_CORE = core_checkout.root()
 
 
-@pytest.mark.skipif(not (_CORE / "agents" / "profiles").is_dir(),
-                    reason="cambrian-core is not checked out beside sdk/ (CAMBR-DF192)")
+@core_checkout.needs(_CORE / "agents" / "profiles")
 def test_shipped_starter_profiles_validate():
     profs = load_profiles(_CORE / "agents" / "profiles", skills_dir=_CORE / "skills")
     assert set(profs) >= {"assistant", "researcher", "data-analyst"}
