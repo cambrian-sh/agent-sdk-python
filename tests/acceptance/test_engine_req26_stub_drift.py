@@ -15,6 +15,7 @@ check must pass, so the failure comes from the drift and not from the set-up.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 from pathlib import Path
@@ -24,7 +25,13 @@ import pytest
 pytest.importorskip("grpc_tools.protoc")
 
 _TESTS = Path(__file__).resolve().parents[1]
-_CORE_PROTO = Path(__file__).resolve().parents[3] / "cambrian-core" / "api" / "proto"
+# Core is found as the parity tests find it (tests/core_checkout.py, CAMBR-DF192):
+# CAMBRIAN_CORE_DIR, which the HQ gates set to an export of core main, else the
+# sibling ../cambrian-core checkout.
+_CORE_ROOT = os.environ.get("CAMBRIAN_CORE_DIR", "").strip()
+_CORE_PROTO = (
+    Path(_CORE_ROOT) if _CORE_ROOT else Path(__file__).resolve().parents[3] / "cambrian-core"
+) / "api" / "proto"
 
 
 def _load_ci_check():
