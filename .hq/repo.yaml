@@ -22,3 +22,9 @@ gates:
   commit:
     - name: compile
       command: python -I -m compileall -q cambrian_agent_sdk
+    # The same lint and type checks GitHub CI runs (.github/workflows/ci.yml), with the exact
+    # versions the dev extra pins in pyproject.toml, in a throwaway environment (CAMBR-TK353).
+    - name: ruff
+      command: uv run --isolated --extra dev -- ruff check
+    - name: mypy
+      command: uv run --isolated --extra dev -- mypy

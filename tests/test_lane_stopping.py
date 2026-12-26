@@ -207,6 +207,7 @@ def test_the_lane_cap_replaces_the_agents_own_cap():
     assert res.data.decode() == "done" and not res.metadata  # 4 rounds ran past the agent's 2
 
     import pytest
+
     from cambrian_agent_sdk.react import ReActLoopError
     with pytest.raises(ReActLoopError, match=r"budget \(2\) exceeded"):  # the agent's own cap
         run_think(_bot(_LLM(list(turns))), AgentTask(text="x"), max_tool_rounds=2,

@@ -37,11 +37,13 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "grpcio-tools>=1.66.0",
-    # Lint and type gates named in AGENTS.md "Build & verify" (ENG-1450).
-    "ruff>=0.6",
-    "mypy>=1.11",
-    "types-protobuf>=5.27",
-    "grpc-stubs>=1.53",
+    # Lint and type gates named in AGENTS.md "Build & verify" (ENG-1450). Exact pins: GitHub
+    # CI and the HQ commit gate (.hq/repo.yaml) both install this extra, so both run the same
+    # versions. The stubs change what mypy reports, so they are pinned too (CAMBR-TK353).
+    "ruff==0.17.8",
+    "mypy==2.5.0",
+    "types-protobuf==7.37.0.20261223",
+    "grpc-stubs==1.53.0.6",
 ]
 
 [project.urls]
@@ -81,6 +83,9 @@ ignore = ["E501"]
 
 [tool.mypy]
 python_version = "3.10"
+# Check as on GitHub's Linux runner on every machine: sys.platform branches type-check the
+# same on Windows (CAMBR-TK353).
+platform = "linux"
 packages = ["cambrian_agent_sdk"]
 exclude = ["cambrian_agent_sdk/_proto/"]
 

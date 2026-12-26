@@ -12,9 +12,9 @@ import fnmatch
 import json
 from pathlib import Path
 
+import core_checkout
 import pytest
 
-import core_checkout
 from cambrian_agent_sdk import profiles as pr
 
 _FIXTURE = (core_checkout.root() / "internal"

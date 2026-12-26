@@ -8,11 +8,10 @@ here to the fixture the Go test writes from the real deriver
 TestSummaryCasesFixture).
 """
 import json
-from pathlib import Path
-
-import pytest
 
 import core_checkout
+import pytest
+
 from cambrian_agent_sdk import CognitiveAgent, react
 
 _FIXTURE = (core_checkout.root() / "internal" / "skill"

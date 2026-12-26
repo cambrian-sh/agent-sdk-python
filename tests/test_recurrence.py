@@ -138,3 +138,26 @@ def test_already_done_guard_uses_the_same_target_identity():
     assert count_successful_duplicates("get", {"id": "2"}, vec, [_ok("get", {"id": "1"}, vec)]) == 0
     assert count_successful_duplicates("list_objects", {"kind": "smt_line", "page_size": 6},
                                        vec, ok) == 1
+
+
+def test_cambr_tk353_a_missing_none_or_number_is_not_a_name_for_the_target_rule():
+    """CAMBR-TK353: the name rule compares two values only when both are name-like
+    text. A missing argument, None or a number on one side must not crash, and must
+    not make the calls different targets; the semantic match decides as before. A
+    change of case only is still the same target; two different names are not.
+    Behaviour is unchanged by TK353 (only the type of _is_name_token): this test
+    passes on the code before it too."""
+    vec = [1.0, 0.0]
+    for failed_args, now_args in [
+        ({"kind": "smt_line", "page_size": 5}, {"page_size": 5}),           # missing now
+        ({"page_size": 5}, {"kind": "smt_line", "page_size": 5}),           # missing before
+        ({"kind": "smt_line", "page_size": 5}, {"kind": None, "page_size": 5}),
+        ({"kind": None, "page_size": 5}, {"kind": "smt_line", "page_size": 5}),
+        ({"kind": "smt_line", "page_size": 5}, {"kind": 7, "page_size": 5}),
+        ({"kind": 7, "page_size": 5}, {"kind": "smt_line", "page_size": 5}),
+    ]:
+        failed = [_failed("list_objects", failed_args, vec)] * 2
+        assert count_failed_duplicates("list_objects", now_args, vec, failed) == 2, (failed_args, now_args)
+    failed = [_failed("list_objects", {"kind": "smt_line"}, vec)] * 2
+    assert count_failed_duplicates("list_objects", {"kind": "Smt_Line"}, vec, failed) == 2
+    assert count_failed_duplicates("list_objects", {"kind": "pcba"}, vec, failed) == 0

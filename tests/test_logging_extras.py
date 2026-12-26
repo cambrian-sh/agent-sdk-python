@@ -46,6 +46,7 @@ import ast  # noqa: E402
 import pathlib  # noqa: E402
 
 import core_checkout  # noqa: E402
+
 from cambrian_agent_sdk._logging import LOG_RECORD_RESERVED, safe_extra  # noqa: E402
 
 _SDK = pathlib.Path(__file__).resolve().parents[1] / "cambrian_agent_sdk"

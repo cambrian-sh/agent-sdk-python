@@ -6,11 +6,9 @@ TestPayloadFenceCasesFixture -update-fence-cases``). Every case must render byte
 byte the same here.
 """
 import json
-from pathlib import Path
-
-import pytest
 
 import core_checkout
+import pytest
 
 from cambrian_agent_sdk.payload_fence import (
     FENCE_NOTE,

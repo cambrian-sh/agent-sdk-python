@@ -19,9 +19,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import pytest
-
 import core_checkout
+import pytest
 
 REQUIRE_ENV = "CAMBRIAN_SDK_REQUIRE_CORE_PROTO"
 _REQUIRED = os.environ.get(REQUIRE_ENV, "").strip() not in ("", "0") or core_checkout.required()

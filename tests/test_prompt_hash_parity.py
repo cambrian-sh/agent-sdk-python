@@ -7,7 +7,6 @@ slots -> text, static hash), how Go read every real core prompt file, and the li
 constants. This file checks the Python loader and lint agree on all three.
 """
 import json
-from pathlib import Path
 
 import core_checkout
 import pytest

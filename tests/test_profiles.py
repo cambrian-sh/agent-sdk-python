@@ -7,9 +7,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 import core_checkout
+import pytest
 
 from cambrian_agent_sdk.profiles import (
     InvalidProfile,

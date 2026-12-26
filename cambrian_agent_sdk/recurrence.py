@@ -20,7 +20,7 @@ is why exact hashing alone is insufficient.
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import List, Optional, TypeGuard
 
 from .working_memory import ToolCard, _cosine, action_text
 
@@ -41,7 +41,7 @@ def _is_id_key(key) -> bool:
 _NAME_TOKEN = re.compile(r"[A-Za-z_/.~][\w./:@~-]*")
 
 
-def _is_name_token(v) -> bool:
+def _is_name_token(v) -> TypeGuard[str]:
     return isinstance(v, str) and len(v) <= 256 and _NAME_TOKEN.fullmatch(v) is not None
 
 
