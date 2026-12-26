@@ -3,9 +3,48 @@
 All notable changes to `cambrian-agent-sdk`. Versions before this file existed are
 described by their git history.
 
-## Unreleased
+## 0.1.11 (2026-12-26)
+
+Gets the agent-loop fixes merged since 0.1.10 to live agents. Profiles may now set
+`context_budget_tokens`; 0.1.10 and older refuse it as an unknown field, so premium's study
+designer does not load with them.
+
+**Breaking for users of 0.1.10:** the `final_answer` claims format that 0.1.10 published
+is replaced (ENG-3430, below). The SDK still passes the claims on unchanged, but the
+study plugin's answer check refuses a claim in the 0.1.10 format (`text`, `type`,
+`backed_by`).
+
+### Added
+
+- **Profiles can set `context_budget_tokens`** (ENG-3547). The field bounds the prompt
+  budget of one agent, within the bounds of Go's `agentprofile.ContextBudgetBounds`.
+  SDK 0.1.10 and older refuse a profile that sets it, so premium's study designer fails
+  to load.
+- **Each model call records its temperature** (ENG-3422). `GenerateResult` and the
+  run-trace chat span carry the temperature asked, sent and applied, and the output cap
+  sent. The client stops sending a temperature on a lease whose generator said it ignores
+  it.
+- **No temperature on a lease's first call when the lease ignores it** (ENG-3463). The
+  runtime hands the kernel's `_lease_ignores` key to the substrate client before `run()`.
+  The result and the run trace still record the temperature asked and not applied.
 
 ### Changed
+
+- **Breaking: the final answer's claims are pointers, not sentences** (ENG-3430). This
+  replaces the format 0.1.10 published (`text`, `type`, `backed_by`). Each item of `final_answer.claims` is `{kind, study, run, result,
+  statement_template}`. `kind` is `finding`, `lead`, `blocked` or `cannot_rule_out`. The
+  agent writes no claim text and no number; the platform composes the sentences from the
+  study records. The tool schema allows no other field, and the study plugin's answer
+  check refuses a claim with any other field, the 0.1.10 fields included.
+- **The agent-loop prompts no longer contradict each other** (ENG-3419). New native
+  prompt versions: `react-action-protocol` v6, `react-anti-patterns` v4,
+  `react-constraints` v5, `react-nudges` v8 and `react-tools` v4. A skill or form step that
+  names its first tool is not overruled by "memory_query first". There is one arithmetic
+  rule: no number the agent computed itself. The text protocol stays the frozen fallback.
+- **History is summarised only when the summary pays off** (ENG-3547). The second
+  compaction phase runs only when the summary brings the prompt under budget or frees
+  `phase2_min_gain_pct` percent of it (default 25). Before, an agent whose working floor
+  sat above its budget summarised one turn every round, 7 to 21 seconds each.
 
 - **A vetoed call says how to go on** (ENG-3304). When the recurrence veto blocks a
   repeated failed call, the note now says the call was not run and what the agent can
@@ -18,6 +57,22 @@ described by their git history.
   what the person knows: dates, goals, domain facts and decisions. It rules out platform
   internals (ids, blocks, operators, tool errors) and method choices
   (`react-control-verbs` v3).
+
+### Fixed
+
+- **A tool call on another target is not a repeat** (ENG-3493). The repeat guard vetoed
+  a `list_objects` call on one kind after two failed calls on another kind. Two calls now
+  name different targets when an id argument differs, or when a top-level argument holds a
+  name-like token in both calls and the tokens differ. Exact repeats always count.
+- **A repeated declared read runs again** (ENG-3548, ENG-3549). A tool whose owner
+  declared read effects only is re-run on a repeat, instead of being refused as already
+  done or served its stale stored answer. Writes and undeclared tools stay blocked.
+- **A re-read tool answer is fenced once** (ENG-3548). Compaction now keeps each tool's
+  raw output, so a served re-read no longer comes back fenced twice or as the offload
+  pointer again.
+- **Sandboxed agents can write their run trace** (ENG-3497). An existing trace folder is
+  used as it is, without a check of its parent folders, which a sandboxed agent may not
+  see.
 
 ## 0.1.10 (2026-12-01)
 
