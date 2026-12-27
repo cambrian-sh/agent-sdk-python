@@ -15,6 +15,11 @@ quality:
       command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/sdk-with-core.sh powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pytest_capped.ps1 --timeout-sec 600 -q --junitxml=.hq/out/junit.xml -o junit_family=xunit1'
       results: .hq/out/junit.xml
       patterns: ["tests/**/test_*.py"]
+      # The tests live in tests/, the code in cambrian_agent_sdk/: link tests/test_<m>.py to
+      # cambrian_agent_sdk/<m>.py for the "expected tests" step (CAMBR-TK354, HQ-DF336). A test
+      # whose module name has no source file of that name links to nothing.
+      sources:
+        - {test: 'tests/test_(.*)\.py', source: 'cambrian_agent_sdk/$1.py'}
       groups:
         - {level: acceptance, type: functional, packages: ["tests.acceptance.*"]}
         - {level: unit, type: functional}
