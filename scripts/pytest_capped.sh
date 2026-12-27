@@ -12,9 +12,16 @@
 #   python:   $PYTEST_CAPPED_PYTHON, else <repo>/.venv/bin/python, else python3
 #
 # The cap: a systemd scope with MemoryMax (cgroup v2: the whole tree is killed at
-# the cap) when `systemd-run --user --scope` works here, else an address-space
-# limit (ulimit -v) on pytest and everything it starts. Exit codes: pytest's own;
-# 124 = timeout; 137 = memory cap.
+# the cap) when `systemd-run --user --scope` works here, else a data limit
+# (ulimit -d, RLIMIT_DATA) on pytest and everything it starts. Exit codes: pytest's
+# own; 124 = timeout; 137 = memory cap.
+#
+# Not an address-space limit (ulimit -v): that counts reserved address space too,
+# and a gRPC-heavy full run reserves about 1.98 GB (8 MB stack and up to 64 MB
+# malloc arena per thread) while it uses about 0.3 GB. At 2048 MB a late gRPC test
+# then could not start a thread and failed or hung (CAMBR-DF316). RLIMIT_DATA
+# (Linux >= 4.7) counts private writable memory: the heap, mmap'd allocations and
+# CPython's frame stack chunks, so a runaway test still stops at the cap.
 set -u
 
 mem_mb="${PYTEST_CAPPED_MEMORY_MB:-2048}"
@@ -55,10 +62,10 @@ if [ "$mode" = systemd ]; then
     "$python" -m pytest "$@" 2>&1 | tee "$log"
   code=${PIPESTATUS[0]}
 else
-  # ulimit -v caps each process's address space: allocations past it fail
-  # (MemoryError), so a runaway test dies at the cap instead of the host.
+  # ulimit -d caps each process's private writable memory: allocations past it
+  # fail (MemoryError), so a runaway test dies at the cap instead of the host.
   timeout --kill-after=5 "$timeout_sec" \
-    bash -c 'ulimit -v $(( $1 * 1024 )) && shift && exec "$@"' _ "$mem_mb" "$python" -m pytest "$@" 2>&1 | tee "$log"
+    bash -c 'ulimit -d $(( $1 * 1024 )) && shift && exec "$@"' _ "$mem_mb" "$python" -m pytest "$@" 2>&1 | tee "$log"
   code=${PIPESTATUS[0]}
 fi
 
@@ -70,8 +77,10 @@ if [ "$code" -eq 124 ] || { [ "$code" -eq 137 ] && [ "$elapsed" -ge "$timeout_se
 fi
 # A tree killed by the cgroup (systemd) exits 137. Under ulimit the cap shows as a
 # MemoryError inside pytest, or as a crash (SIGSEGV 139 / SIGABRT 134) when the
-# interpreter itself cannot allocate: the CPython 3.13.1 defaulted-arg recursion
-# (ENG-1604) ends with 139 at the cap instead of eating the host.
+# interpreter itself cannot allocate. The CPython 3.13.1 defaulted-arg recursion
+# (ENG-1604) does not end at the cap under ulimit -d: its allocations are refused
+# there, memory stays at or below the cap, and the run ends at the timeout with 124
+# (measured for CAMBR-DF316). Either way it does not eat the host.
 crashed=no
 if [ "$mode" = ulimit ] && { [ "$code" -eq 139 ] || [ "$code" -eq 134 ]; }; then crashed=yes; fi
 if [ "$code" -eq 137 ] || [ "$crashed" = yes ] || { [ "$code" -ne 0 ] && grep -qE "MemoryError|Cannot allocate memory|std::bad_alloc|out of memory" "$log"; }; then

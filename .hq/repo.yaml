@@ -12,7 +12,7 @@ quality:
     - name: pytest
       level: unit
       type: functional
-      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/sdk-with-core.sh powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pytest_capped.ps1 --timeout-sec 600 -q --junitxml=.hq/out/junit.xml -o junit_family=xunit1'
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/sdk-with-core.sh powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pytest_capped.ps1 --timeout-sec 600 -q --junitxml=.hq/out/junit.xml -o junit_family=xunit1 --ignore=tests/test_pytest_capped_runner.py'
       results: .hq/out/junit.xml
       patterns: ["tests/**/test_*.py"]
       # The tests live in tests/, the code in cambrian_agent_sdk/: link tests/test_<m>.py to
@@ -23,6 +23,16 @@ quality:
       groups:
         - {level: acceptance, type: functional, packages: ["tests.acceptance.*"]}
         - {level: unit, type: functional}
+    # The Linux-only tests run in a Linux container (CAMBR-TK356, delivered with CAMBR-DF316),
+    # each in this report only: the Windows entry above leaves them out with --ignore. Every
+    # sdk gate on this machine therefore needs Docker running; without it this entry fails,
+    # it never passes.
+    - name: pytest-linux
+      level: unit
+      type: functional
+      command: '"C:/Program Files/Git/bin/bash.exe" scripts/pytest_linux.sh'
+      results: .hq/out/junit-linux.xml
+      patterns: ["tests/test_pytest_capped_runner.py"]
 gates:
   commit:
     - name: compile

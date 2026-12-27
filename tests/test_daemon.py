@@ -6,7 +6,6 @@ AgentService). A crashing daemon_loop() restarts with exponential backoff capped
 """
 
 import contextlib
-import time
 
 from cambrian_agent_sdk import DaemonAgent
 from cambrian_agent_sdk.daemon import run_supervised
@@ -137,7 +136,9 @@ def test_start_daemon_off_main_thread_does_not_raise_on_signals(monkeypatch):
     def _stop_on_backoff(_seconds):
         raise _StopDaemon()
 
-    monkeypatch.setattr(daemon_mod.time, "sleep", _stop_on_backoff)
+    # CAMBR-DF316: patch only the daemon's own backoff sleep. Patching time.sleep
+    # changed it for every thread in the test process for up to 15 s.
+    monkeypatch.setattr(daemon_mod, "_backoff_sleep", _stop_on_backoff)
     monkeypatch.setattr(daemon_mod, "run_supervised", lambda *a, **k: None)
 
     outcome = {}
@@ -182,6 +183,7 @@ def test_reconnecting_the_stream_does_not_start_a_second_daemon_loop(monkeypatch
     from cambrian_agent_sdk import daemon as daemon_mod
 
     starts = []
+    stop = threading.Event()
     shutdown_after = 3  # let the reconnect loop go round three times
 
     class _FlappingAgent:
@@ -197,9 +199,10 @@ def test_reconnecting_the_stream_does_not_start_a_second_daemon_loop(monkeypatch
         def daemon_loop(self):
             starts.append(threading.current_thread().name)
             # Block, the way a real long-poll does. A loop that returned here would
-            # end supervision and mask a second start.
-            while True:
-                time.sleep(0.05)
+            # end supervision and mask a second start. It ends when the test is over
+            # (CAMBR-DF316: a `while True` loop outlived the test for the whole session).
+            while not stop.is_set():
+                stop.wait(0.05)
 
     reconnects = {"n": 0}
 
@@ -233,7 +236,7 @@ def test_reconnecting_the_stream_does_not_start_a_second_daemon_loop(monkeypatch
 
         return _E()
 
-    monkeypatch.setattr(daemon_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(daemon_mod, "_backoff_sleep", lambda _s: None)
     monkeypatch.setattr(
         daemon_mod, "_parse_daemon_cli", lambda: ("s1", "127.0.0.1:1", {}), raising=False
     )
@@ -245,8 +248,14 @@ def test_reconnecting_the_stream_does_not_start_a_second_daemon_loop(monkeypatch
 
     monkeypatch.setattr(cambrian_pb2_grpc, "OrchestratorStub", _FakeStub)
 
-    with contextlib.suppress(KeyboardInterrupt):
-        daemon_mod.start_daemon(_FlappingAgent(), substrate_addr="127.0.0.1:1")
+    before = set(threading.enumerate())
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            daemon_mod.start_daemon(_FlappingAgent(), substrate_addr="127.0.0.1:1")
+    finally:
+        stop.set()
+        for t in set(threading.enumerate()) - before:
+            t.join(timeout=5)
 
     assert reconnects["n"] >= 2, "the test did not actually exercise a reconnect"
     assert len(starts) == 1, (
@@ -267,3 +276,68 @@ class _StubAgent:
 
     def daemon_loop(self):
         raise RuntimeError("stop")
+
+
+def test_start_daemon_leaves_no_thread_running_once_it_returns(monkeypatch, record_property):
+    """CAMBR-DF316: when start_daemon returns, the threads it started end too.
+
+    It used to leave two threads behind for the rest of the process: the request
+    iterator that gRPC drains on its own thread (``while not shutdown["flag"]``, and
+    the flag was set only by SIGTERM) and the supervised author loop. In a full test
+    run they piled up with the other threads until the capped runner refused a new
+    thread to a later gRPC test, which then failed or hung.
+    """
+    import queue
+    import threading
+
+    import grpc
+
+    from cambrian_agent_sdk import daemon as daemon_mod
+    from cambrian_agent_sdk._proto import cambrian_pb2_grpc
+
+    record_property("work_item", "CAMBR-DF316")
+    loop_done = threading.Event()
+
+    class _Agent:
+        agent_id = "leak_probe"
+
+        def __init__(self):
+            self._signal_queue = queue.Queue()
+            self.stream_id = ""
+            self.params = {}
+
+        def daemon_loop(self):
+            # A real loop runs until the daemon stops; it asks the supervisor by
+            # returning once there is nothing left to do. Here: when start_daemon is done.
+            loop_done.wait(timeout=10)
+
+    consumers = []
+
+    class _Stub:
+        def __init__(self, _ch):
+            pass
+
+        def SignalStream(self, request_iter):  # noqa: N802 — mirrors the generated stub
+            # gRPC drains the request iterator on a thread of its own; do the same.
+            t = threading.Thread(target=lambda: [None for _ in request_iter], daemon=True)
+            t.start()
+            consumers.append(t)
+            raise KeyboardInterrupt  # end start_daemon the way an interrupt would
+
+    class _Ch:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(grpc, "insecure_channel", lambda *_a, **_k: _Ch())
+    monkeypatch.setattr(cambrian_pb2_grpc, "OrchestratorStub", _Stub)
+    before = set(threading.enumerate())
+
+    with contextlib.suppress(KeyboardInterrupt):
+        daemon_mod.start_daemon(_Agent(), substrate_addr="127.0.0.1:1")
+    loop_done.set()
+
+    assert consumers, "the test did not open a stream"
+    for t in set(threading.enumerate()) - before:
+        t.join(timeout=5)
+    left = [t.name for t in set(threading.enumerate()) - before if t.is_alive()]
+    assert not left, f"start_daemon returned but left threads running: {left}"

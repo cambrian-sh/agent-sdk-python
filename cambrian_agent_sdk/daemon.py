@@ -23,6 +23,15 @@ logger = logging.getLogger("cambrian.daemon")
 _BACKOFF_CAP_SECONDS = 30.0
 
 
+def _backoff_sleep(seconds: float) -> None:
+    """Wait before the next SignalStream reconnect.
+
+    A function of its own so a test can replace this one wait without replacing
+    ``time.sleep`` for every thread in its process (CAMBR-DF316).
+    """
+    time.sleep(seconds)
+
+
 def run_supervised(
     loop_fn: Callable[[], None],
     *,
@@ -173,34 +182,41 @@ def start_daemon(agent, substrate_addr: Optional[str] = None) -> None:
     )
     loop_thread.start()
 
-    backoff = 1.0
-    while _should_continue():
-        try:
-            # ADR-0130 D4: credential + transport from the environment (channel.py).
-            channel = build_channel(
-                addr,
-                options=[
-                    ("grpc.max_send_message_length", 50 * 1024 * 1024),
-                    ("grpc.max_receive_message_length", 50 * 1024 * 1024),
-                ],
-                agent_id=agent.agent_id,
-            )
-            stub = cambrian_pb2_grpc.OrchestratorStub(channel)
-            logger.info("Daemon '%s' opening SignalStream (stream_id=%s)", agent.agent_id, stream_id)
-
-            for _response in stub.SignalStream(_request_iter()):
-                pass  # plan telemetry from the Substrate is fire-and-forget
-            backoff = 1.0
-        except grpc.RpcError as exc:
-            if shutdown["flag"]:
-                break
-            logger.warning("SignalStream disconnected (%s) — retry in %.1fs", exc.code(), backoff)
-            time.sleep(backoff)
-            backoff = min(backoff * 2, _BACKOFF_CAP_SECONDS)
-        finally:
+    # CAMBR-DF316: however this returns (shutdown, an interrupt, an error), the
+    # stream half is over, so end what it started: `_request_iter` and the
+    # supervisor watch the same flag. Before, only SIGTERM set it, and a daemon run
+    # off the main thread that ended any other way left both threads running.
+    try:
+        backoff = 1.0
+        while _should_continue():
             try:
-                channel.close()
-            except Exception:
-                pass
+                # ADR-0130 D4: credential + transport from the environment (channel.py).
+                channel = build_channel(
+                    addr,
+                    options=[
+                        ("grpc.max_send_message_length", 50 * 1024 * 1024),
+                        ("grpc.max_receive_message_length", 50 * 1024 * 1024),
+                    ],
+                    agent_id=agent.agent_id,
+                )
+                stub = cambrian_pb2_grpc.OrchestratorStub(channel)
+                logger.info("Daemon '%s' opening SignalStream (stream_id=%s)", agent.agent_id, stream_id)
+
+                for _response in stub.SignalStream(_request_iter()):
+                    pass  # plan telemetry from the Substrate is fire-and-forget
+                backoff = 1.0
+            except grpc.RpcError as exc:
+                if shutdown["flag"]:
+                    break
+                logger.warning("SignalStream disconnected (%s) — retry in %.1fs", exc.code(), backoff)
+                _backoff_sleep(backoff)
+                backoff = min(backoff * 2, _BACKOFF_CAP_SECONDS)
+            finally:
+                try:
+                    channel.close()
+                except Exception:
+                    pass
+    finally:
+        shutdown["flag"] = True
 
     logger.info("Daemon '%s' stopped", agent.agent_id)
