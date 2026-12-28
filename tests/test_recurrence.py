@@ -1,5 +1,9 @@
 """ADR-0041 D4: the recurrent reconciliation gate detection logic."""
 
+import json
+
+from cambrian_agent_sdk import AgentTask, CognitiveAgent
+from cambrian_agent_sdk.react import run_think
 from cambrian_agent_sdk.recurrence import (
     count_failed_duplicates,
     count_successful_duplicates,
@@ -161,3 +165,93 @@ def test_cambr_tk353_a_missing_none_or_number_is_not_a_name_for_the_target_rule(
     failed = [_failed("list_objects", {"kind": "smt_line"}, vec)] * 2
     assert count_failed_duplicates("list_objects", {"kind": "Smt_Line"}, vec, failed) == 2
     assert count_failed_duplicates("list_objects", {"kind": "pcba"}, vec, failed) == 0
+
+
+# ── CAMBR-DF324: a changed name inside a structured argument is a correction ───
+#
+# At the top level a changed name-like value already makes a new target. Inside an
+# object or a list it must too: a call that changes one item's mode from ``final`` to
+# ``draft`` is the change a tool asked for, not a repeat of the refused call. The same
+# names in a new order, or in another case, are still a repeat.
+
+_DF324_VEC = [1.0, 0.0]  # every call embeds alike: only the target rules tell them apart
+
+
+def _df324_routes(*modes):
+    items = [{"name": n, "mode": m, "weight": 1}
+             for n, m in zip(("north", "south"), modes, strict=True)]
+    return {"title": "route list", "routes": {"items": items, "owner": "team one"}}
+
+
+def _df324_failed(args):
+    c = ToolCard.from_result("save_routes", args, {"error": "item north may not be final yet"})
+    c.action_vec = _DF324_VEC
+    return c
+
+
+def test_a_changed_nested_name_is_not_a_repeat(record_property):
+    record_property("work_item", "CAMBR-DF324")
+    failed = [_df324_failed(_df324_routes("final", "draft"))] * 2
+    assert count_failed_duplicates("save_routes", _df324_routes("draft", "draft"), _DF324_VEC, failed) == 0
+
+
+def test_the_same_nested_names_in_a_new_order_are_a_repeat(record_property):
+    record_property("work_item", "CAMBR-DF324")
+    failed = [_df324_failed(_df324_routes("final", "draft"))] * 2
+    swapped = json.loads(json.dumps(_df324_routes("final", "draft")))
+    swapped["routes"]["items"].reverse()
+    assert count_failed_duplicates("save_routes", swapped, _DF324_VEC, failed) == 2
+
+
+def test_a_nested_change_of_case_only_is_a_repeat(record_property):
+    record_property("work_item", "CAMBR-DF324")
+    failed = [_df324_failed(_df324_routes("final", "draft"))] * 2
+    assert count_failed_duplicates("save_routes", _df324_routes("FINAL", "Draft"), _DF324_VEC, failed) == 2
+
+
+_DF324_DONE = json.dumps({"action": "final_answer", "answer": "done", "type": "text"})
+
+
+class _DF324Bot(CognitiveAgent):
+    role = "a careful planning assistant"
+
+    def run(self, task):
+        return self.think(task)
+
+
+class _DF324Substrate:
+    """The tool refuses while item north is final; every action embeds alike."""
+
+    def __init__(self, calls):
+        self._turns = [json.dumps({"action": "tool_call", "tool": "save_routes", "args": c})
+                       for c in calls]
+        self.executed = []
+
+    def generate(self, session_token_id=None, prompt="", **kw):
+        return self._turns.pop(0) if self._turns else _DF324_DONE
+
+    def embed(self, text):
+        return list(_DF324_VEC)
+
+    def execute_tool(self, tool_name, args_json="", **_kw):
+        args = json.loads(args_json or "{}")
+        self.executed.append(args)
+        north = next(i for i in args["routes"]["items"] if i["name"] == "north")
+        error = "item north may not be final yet" if north["mode"] == "final" else ""
+        return {"result_json": json.dumps({} if error else {"saved": True}), "result_cid": "",
+                "denied": False, "deny_reason": "", "error": error, "arg_hash": "",
+                "result_hash": ""}
+
+
+def test_the_loop_runs_a_call_that_changes_the_named_nested_value(record_property):
+    """Two refusals; the third call changes the one name the refusal pointed at."""
+    record_property("work_item", "CAMBR-DF324")
+    first = _df324_routes("final", "draft")
+    second = json.loads(json.dumps(first))
+    second["routes"]["items"][0]["weight"] = 2
+    sub = _DF324Substrate([first, second, _df324_routes("draft", "draft")])
+    bot = _DF324Bot(agent_id="planner")
+    bot.substrate = sub
+    run_think(bot, AgentTask(text="save the route list"))
+    assert len(sub.executed) == 3, sub.executed
+    assert sub.executed[-1]["routes"]["items"][0]["mode"] == "draft"

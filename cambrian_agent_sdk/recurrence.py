@@ -45,6 +45,61 @@ def _is_name_token(v) -> TypeGuard[str]:
     return isinstance(v, str) and len(v) <= 256 and _NAME_TOKEN.fullmatch(v) is not None
 
 
+def _nested_shape(args) -> frozenset:
+    """The key paths inside the structured arguments of a call, values left out.
+
+    A dict key adds ``parent.key``; a list adds ``parent[]`` with no index, so a new
+    order of items is the same shape. Top-level names are not paths of their own:
+    a missing or extra top-level argument stays with the semantic match
+    (CAMBR-TK353), only what lies inside an object or list argument counts.
+    """
+    paths = set()
+
+    def walk(value, prefix):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                p = f"{prefix}.{k}"
+                paths.add(p)
+                walk(v, p)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, prefix + "[]")
+
+    if isinstance(args, dict):
+        for k, v in args.items():
+            walk(v, str(k))
+    return frozenset(paths)
+
+
+def _nested_names(args) -> tuple:
+    """The name-like values inside the structured arguments of a call, by key path.
+
+    Each name-like token (:func:`_is_name_token`) below the top level gives one
+    ``(path, token)`` pair, case folded, with lists unindexed as in
+    :func:`_nested_shape`. The pairs are sorted, so the result is a multiset: a new
+    order of items or a change of case is the same, a changed name is not. Numbers
+    and free text are left out; they stay with the semantic match. Top-level values
+    are compared by :func:`_targets_differ` itself.
+    """
+    pairs = []
+
+    def walk(value, prefix):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, f"{prefix}.{k}")
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, prefix + "[]")
+        elif _is_name_token(value):
+            pairs.append((prefix, value.casefold()))
+
+    if isinstance(args, dict):
+        for k, v in args.items():
+            if isinstance(v, (dict, list)):
+                walk(v, str(k))
+    return tuple(sorted(pairs))
+
+
 def _targets_differ(a, b) -> bool:
     """True when two calls name different targets, so they are not the same action
     however close their arguments embed.
@@ -55,14 +110,26 @@ def _targets_differ(a, b) -> bool:
       a different value (a design retried under a new study id is a new action);
     - an argument holds a name-like token in both calls and the tokens differ
       (``list_objects`` on kind ``pcba`` is not a retry of a failed call on kind
-      ``smt_line``: in a live run the semantic match vetoed the working call).
+      ``smt_line``: in a live run the semantic match vetoed the working call);
+    - the key paths inside their object or list arguments differ (CAMBR-DF324): a
+      call that adds, removes or moves a key inside a structured argument corrects
+      what the tool refused. In a live run the semantic match vetoed a call that
+      moved one key the tool had named, so the agent never saw the next error;
+    - a name-like value inside their object or list arguments differs, as a
+      multiset per key path without case (CAMBR-DF324): a sub-item's ``mode``
+      changed from ``confirmatory`` to ``exploratory`` is the change the tool asked
+      for, as a changed name at the top level already is.
 
-    Free text and numbers still go to the semantic match, so ``find -size
-    +1048576`` then ``find -size +1M`` stays a repeat. Keyed on top-level argument
-    names and values only, never on a tool name.
+    Free text, numbers and the order of list items still go to the semantic match,
+    so ``find -size +1048576`` then ``find -size +1M`` stays a repeat. Keyed on
+    argument names, key paths and values only, never on a tool name.
     """
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
+    if _nested_shape(a) != _nested_shape(b):
+        return True
+    if _nested_names(a) != _nested_names(b):
+        return True
     for k in set(a) | set(b):
         va, vb = a.get(k), b.get(k)
         if va == vb:
